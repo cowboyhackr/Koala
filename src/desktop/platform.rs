@@ -881,6 +881,36 @@ impl Desktop {
             self.put("address", self.displayed_address());
         }
     }
+    fn website_address(&self) -> Result<String> {
+        let value = self.get("address").trim();
+        if value.is_empty() || value.len() > 8192 {
+            return Err("Enter a website address.".into());
+        }
+        let url = if value.contains("://") {
+            value.to_string()
+        } else {
+            format!("https://{value}")
+        };
+        Ok(services::public_url(&url)?.to_string())
+    }
+    // Only a user action can leave the app. Restoring a tab or an agent task
+    // must never open a browser with the user's cookies.
+    pub fn visit_website(&mut self, _cx: &mut Context<Self>) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        return self.navigate(0);
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.view != View::Workspace || self.modal.is_some() || self.panel.overlay.is_some() {
+                return Err("Open Workspace first.".into());
+            }
+            let address = self.website_address()?;
+            if !cfg!(any(test, feature = "snapshots")) {
+                _cx.open_url(&address);
+            }
+            self.put("address", address);
+            Ok(())
+        }
+    }
     pub fn navigate(&mut self, action: i32) -> Result<()> {
         #[cfg(target_os = "macos")]
         if self.view == View::Page
@@ -928,16 +958,7 @@ impl Desktop {
             self.platform.review_owner = self.data.current.clone();
         }
         let address = if action == 0 {
-            let value = self.get("address").trim();
-            if value.is_empty() || value.len() > 8192 {
-                return Err("Enter a website address.".into());
-            }
-            let url = if value.contains("://") {
-                value.to_string()
-            } else {
-                format!("https://{value}")
-            };
-            services::public_url(&url)?.to_string()
+            self.website_address()?
         } else {
             String::new()
         };

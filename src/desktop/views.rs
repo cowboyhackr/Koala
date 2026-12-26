@@ -996,7 +996,7 @@ impl Desktop {
         } else if let Some(path) = reflection {
             let path = path.to_string_lossy().to_string();
             let label = if cfg!(target_os = "macos") {
-                format!("Open Koala code folder in Finder: {path}")
+                format!("Open Koala code folder: {path}")
             } else {
                 format!("Show source folder: {path}")
             };
@@ -1476,7 +1476,7 @@ impl Desktop {
                     let name = if generated.is_some() && v["result"]["program"].is_object() {
                         format!("Review {s}")
                     } else if key == "path" {
-                        format!("Open in Finder: {s}")
+                        format!("Show in folder: {s}")
                     } else {
                         format!("Edit {key}: {label}")
                     };
@@ -2764,7 +2764,7 @@ impl Desktop {
                                     d.child(self.scrollbar(&self.editor.scroll, cx))
                                 }),
                         )
-                        .when(agent.is_none(), |d| {
+                        .when(agent.is_none() && cfg!(target_os = "macos"), |d| {
                             d.child(
                                 self.mic("prompt", cx)
                                     .size(px(40.))
@@ -3368,6 +3368,7 @@ impl Desktop {
                 .gap(px(2.))
                 .my(px(6.))
                 .when(reopening, |d| d.mt(px(6. - panel_gap)));
+            #[cfg(target_os = "macos")]
             for (label, glyph, command, enabled) in [
                 ("Back", Mark::Back, 1, state["back"] == true),
                 ("Forward", Mark::Forward, 2, state["forward"] == true),
@@ -3417,6 +3418,10 @@ impl Desktop {
                     .px(px(8.))
             };
             nav = nav.child(div().flex_1().min_w_0().child(address));
+            #[cfg(not(target_os = "macos"))]
+            {
+                nav = nav.child(self.button("Open in browser", Navigate(0), cx));
+            }
             if !help
                 && !self.platform.browsing
                 && manual.is_none()

@@ -36,6 +36,17 @@ pub fn check_download(scope: &crate::store::Scope, def: &Definition, input: &str
 const STARTER: &str =
     "def main():\n    print(\"Hello world\")\n\n\nif __name__ == \"__main__\":\n    main()\n";
 
+#[cfg(windows)]
+pub(crate) fn interpreter() -> Result<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("python.exe"))
+        .find(|file| file.is_file())
+        .ok_or_else(|| "Add Python 3 to PATH to create a script.".into())
+}
+
+#[cfg(unix)]
 pub(crate) fn interpreter() -> Result<PathBuf> {
     [
         "/opt/homebrew/bin/python3",
@@ -155,14 +166,35 @@ pub fn open_editor(path: &Path) -> Result<()> {
     if cfg!(any(test, feature = "snapshots")) {
         return Ok(());
     }
-    if !cfg!(target_os = "macos") {
-        return Err("Open in VS Code requires macOS.".into());
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.args(["-a", "Visual Studio Code"]);
+        open
+    };
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("code");
+    #[cfg(windows)]
+    let mut command = {
+        let exe = ["LOCALAPPDATA", "ProgramFiles"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .flat_map(|base| [base.join("Programs"), base])
+            .map(|p| p.join("Microsoft VS Code").join("Code.exe"))
+            .find(|p| p.is_file())
+            .ok_or("Install Visual Studio Code.")?;
+        std::process::Command::new(exe)
+    };
+    command.arg(path);
+    #[cfg(windows)]
+    {
+        command.spawn().map_err(|e| e.to_string())?;
+        Ok(())
     }
-    let status = std::process::Command::new("/usr/bin/open")
-        .args(["-a", "Visual Studio Code"])
-        .arg(path)
-        .status()
-        .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let status = command.status().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
     if status.success() {
         Ok(())
     } else {

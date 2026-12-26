@@ -421,11 +421,10 @@ fn script_checked(
     }
     def.validate_launch()?;
     let mut cmd = if !def.python.is_empty() {
-        let mut c = Command::new(if cfg!(unix) {
-            "/usr/bin/python3"
-        } else {
-            "python.exe"
-        });
+        #[cfg(windows)]
+        let mut c = Command::new(crate::python_tools::interpreter()?);
+        #[cfg(unix)]
+        let mut c = Command::new("/usr/bin/python3");
         c.args(["-I", "-c", &def.python]);
         c
     } else {
@@ -441,10 +440,16 @@ fn script_checked(
     check()?;
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    cmd.env_clear();
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin");
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").ok_or("Missing Windows directory.")?;
+        cmd.env("SystemRoot", &root).env("PATH", Path::new(&root).join("System32"));
+    }
     let mut child = cmd
         .current_dir(dir)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -1674,9 +1674,16 @@ pub fn styled(
     layer
 }
 
-#[cfg(all(feature = "snapshots", unix))]
+#[cfg(feature = "snapshots")]
 pub fn sample() -> Terminal {
+    #[cfg(unix)]
     let mut command = CommandBuilder::new("/usr/bin/printf");
+    #[cfg(windows)]
+    let mut command = {
+        let mut cmd = CommandBuilder::new("cmd.exe");
+        cmd.args(["/d", "/c", "echo"]);
+        cmd
+    };
     command.arg("Preview");
     let (mut t, _) = Terminal::spawn(&std::env::temp_dir(), command).unwrap();
     t.finished = true;

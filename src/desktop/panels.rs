@@ -2499,7 +2499,12 @@ impl Desktop {
                 self.go(View::Files);
                 self.open_one(&file)?;
             }
-            RevealUsed(index) => self.reveal_used(index)?,
+            RevealUsed(index) => {
+                let path = self.reveal_target(index)?;
+                if !cfg!(any(test, feature = "snapshots")) {
+                    cx.reveal_path(&path);
+                }
+            }
             FileChanges(index) => self.open_changes(index),
             CloseChanges => self.close_changes(true),
             ChooseHistory => self.choose_history(cx),

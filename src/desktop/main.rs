@@ -4612,7 +4612,7 @@ impl Desktop {
                     .ok_or("Page unavailable.")?
                     .to_owned();
                 self.put("address", url);
-                self.navigate(0)?;
+                self.visit_website(cx)?;
                 self.form.remove("source_index");
             }
             ClosePage => {
@@ -4721,6 +4721,7 @@ impl Desktop {
                 self.put("address", address);
                 self.focus_field("address");
             }
+            Navigate(0) => self.visit_website(cx)?,
             Navigate(action) => self.navigate(action)?,
             ExternalEditor => {
                 let target = self.file_target(false);
@@ -4932,6 +4933,27 @@ fn home() -> PathBuf {
         })
     }
 }
+#[cfg(not(any(test, feature = "snapshots")))]
+fn verify_profile_restart() -> store::Result<()> {
+    // Never open the real profile or start a scheduler in the restart check.
+    let path = SMOKE_HOME.get().expect("Temporary profile");
+    let agent = store::Agent {
+        name: "Example".into(),
+        time: "13:25".into(),
+        ..Default::default()
+    };
+    let (profile, mut data) = store::Profile::open(path.clone())?;
+    data.begin_chat("", false)?;
+    data.agents.push(agent.clone().into());
+    profile.save(&data)?;
+    drop(profile);
+    let saved = store::read_for_connection_check(path, || vault::platform(true))?;
+    assert_eq!(saved.current, data.current);
+    assert_eq!(saved.chat().unwrap().project, data.project);
+    assert_eq!(saved.agents[0].id, agent.id);
+    assert_eq!(saved.agents[0].settings.time, agent.time);
+    Ok(())
+}
 fn main() {
     #[cfg(all(target_os = "macos", feature = "snapshots"))]
     if std::env::args_os().nth(1).as_deref()
@@ -4946,9 +4968,9 @@ fn main() {
     let mail_only = action.as_deref() == Some(std::ffi::OsStr::new("--check-mailboxes"));
     if mail_only || action.as_deref() == Some(std::ffi::OsStr::new("--check-connections")) {
         if std::env::args_os().len() != 2
-            || cfg!(any(test, feature = "snapshots", not(target_os = "macos")))
+            || cfg!(any(test, feature = "snapshots"))
         {
-            eprintln!("Use the signed Mac app without additional arguments.");
+            eprintln!("Use the regular Koala build without additional arguments.");
             std::process::exit(2);
         }
         let Ok(data) = store::read_for_connection_check(&home(), || vault::platform(true)) else {
@@ -5041,6 +5063,8 @@ fn main() {
     let _temporary = if action.as_deref() == Some(std::ffi::OsStr::new("--smoke-test")) {
         let dir = tempfile::tempdir().expect("Create a temporary profile");
         SMOKE_HOME.set(dir.path().join("profile")).unwrap();
+        #[cfg(not(any(test, feature = "snapshots")))]
+        verify_profile_restart().expect("Verify a temporary encrypted profile");
         Some(dir)
     } else {
         None

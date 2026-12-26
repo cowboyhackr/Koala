@@ -375,7 +375,7 @@ mod tests {
         let mut d = Definition {
             name: "Reader".into(),
             id: "local_command".into(),
-            command: "/bin/cat".into(),
+            command: if cfg!(windows) { r"C:\Tools\cat.exe" } else { "/bin/cat" }.into(),
             seconds: 4,
             enabled: true,
             input_type: "argv".into(),

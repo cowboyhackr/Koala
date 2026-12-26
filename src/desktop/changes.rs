@@ -989,22 +989,6 @@ impl Desktop {
         }
         Ok(path)
     }
-    pub fn reveal_used(&self, index: usize) -> Result<()> {
-        let _path = self.reveal_target(index)?;
-        #[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
-        if !std::process::Command::new("/usr/bin/open")
-            .arg("-R")
-            .arg(_path)
-            .status()
-            .is_ok_and(|r| r.success())
-        {
-            return Err("Could not show the file in Finder.".into());
-        }
-        #[cfg(not(target_os = "macos"))]
-        return Err("Finder requires macOS.".into());
-        #[cfg(target_os = "macos")]
-        Ok(())
-    }
 }
 #[::core::prelude::v1::test]
 fn history_records_hunks_without_unchanged_source_or_prompt_access() {

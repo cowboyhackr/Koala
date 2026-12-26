@@ -8278,8 +8278,10 @@ fn tab_follows_the_message_dictation_and_submit_order(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     for (key, field) in [
+        #[cfg(target_os = "macos")]
         ("tab", "#composer/dictate"),
         ("tab", "#composer/send"),
+        #[cfg(target_os = "macos")]
         ("shift-tab", "#composer/dictate"),
         ("shift-tab", "prompt"),
     ] {
@@ -8294,7 +8296,7 @@ fn tab_follows_the_message_dictation_and_submit_order(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("tab tab");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "tab tab" } else { "tab" });
     cx.update(|_, cx| assert_eq!(app.read(cx).editor.key, "#composer/stop"));
 }
 

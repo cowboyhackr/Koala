@@ -1141,7 +1141,7 @@ impl Desktop {
                                     .font_weight(FontWeight(550.)),
                             )
                             .child(space())
-                            .child(self.mic("instructions", cx)),
+                            .when(cfg!(target_os = "macos"), |d| d.child(self.mic("instructions", cx))),
                     )
                     .child(self.input(
                         "instructions",
@@ -1601,7 +1601,7 @@ impl Desktop {
                                 .flex_wrap()
                                 .gap(px(8.))
                                 .child(self.button("Open in Code", op(OpenProgram(index)), cx))
-                                .child(self.button("Show in Finder", op(RevealUsed(index)), cx)),
+                                .child(self.button(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" }, op(RevealUsed(index)), cx)),
                         );
                     }
                     actions = actions
