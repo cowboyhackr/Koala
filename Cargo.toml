@@ -1,0 +1,67 @@
+[package]
+name = "koala"
+autobins = false
+license = "Apache-2.0"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version="1", features=["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+serde_yaml_ng = "0.10"
+iana-time-zone = "0.1"
+time = { version="0.3", features=["local-offset","parsing","formatting"] }
+uuid = { version="1", features=["v4"] }
+async-channel = "2"
+ureq = {version="3",default-features=false,features=["native-tls","gzip"]}
+native-tls = "0.2"
+imap = "2.4"
+mailparse = "0.16"
+base64 = "0.23"
+flate2 = "1"
+sha2 = "0.11"
+blake3 = "1"
+regex = "1"
+icu_normalizer = {version="2.4",default-features=false,features=["compiled_data"]}
+meval = "0.2"
+url = "2"
+html5ever = "0.40"
+roxmltree = "0.21"
+pulldown-cmark = { version="0.13", default-features=false, features=["html"] }
+portable-pty = "0.9"
+tempfile = "3"
+vt100 = { path = "vendor/vt100" }
+vte = "0.15"
+unicode-segmentation = "1"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders","wayland","x11","font-kit"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+rcgen = { version = "0.14", features = ["pem"] }
+ring = "0.17.14"
+zeroize = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustls = "0.23.49"
+
+[features]
+snapshots = ["gpui/test-support","gpui_platform/test-support"]
+
+[[bin]]
+name = "koala"
+path = "src/desktop/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# GPUI 0.3 exposes Metal scene readback under this dependency feature.
+# The application's snapshots feature and fixture commands remain opt-in.
+gpui_platform = {version="0.3.0",features=["test-support"]}
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+resvg = { version = "0.49", default-features = false }
+
+[profile.release]
+opt-level = 2
+strip = true

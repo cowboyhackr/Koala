@@ -1,0 +1,8 @@
+Koala
+Copyright 2026 Koala contributors
+
+Koala uses GPUI from Zed Industries. The modified vt100 sources and terminal
+width table retain their original license files in vendor/vt100.
+Highlight.js is distributed under BSD-3-Clause. xterm.js (MIT) is used by
+the terminal tests. The package includes third-party notices for the build.
+Third-party names, marks and logos belong to their respective owners.

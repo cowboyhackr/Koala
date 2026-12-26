@@ -1,0 +1,246 @@
+<div
+  id="workspace-connection"
+  hidden
+  role="status"
+  style="position: sticky; bottom: 16px; padding: 12px; background: #f7f7f8; border-radius: 10px"
+>
+  <span id="connection-message"></span>
+  <button type="button" id="reconnect">Reconnect</button>
+</div>
+<aside hidden role="status" style="position: sticky; bottom: 16px">
+  <button type="button" id="reload">Changes available · Reload</button>
+  <div hidden id="recovery">
+    <p id="save-status"></p>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap">
+      <button type="button" id="retry">Retry save</button>
+      <button type="button" id="copy">Copy unsaved changes</button>
+      <button type="button" id="use-mac">Use Mac version</button>
+    </div>
+  </div>
+</aside>
+<script>
+  (() => {
+    const notice = document.querySelector('aside');
+    // One-use requests are never drafts or retryable submissions.
+    const oneUse = ['/agent/', '/file-request/'].some((p) => location.pathname.startsWith(p));
+    const form = oneUse ? null : document.querySelector('form');
+    const el = (id) => document.getElementById(id);
+    const key = 'koala:pending:' + location.pathname;
+    const backup = 'koala:backup:' + location.pathname;
+    let saving = false,
+      dirty = false,
+      revoked = false,
+      receipt = null,
+      knownRevision = '{REVISION}';
+    function snapshot() {
+      return Object.fromEntries(new FormData(form));
+    }
+    function store(name, value) {
+      try {
+        if (value) sessionStorage.setItem(name, JSON.stringify(value));
+        else sessionStorage.removeItem(name);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    function recover(message) {
+      el('save-status').textContent = message;
+      el('recovery').hidden = false;
+      el('reload').hidden = true;
+      notice.hidden = false;
+    }
+    function discard() {
+      revoked = true;
+      store(key, null);
+      store(backup, null);
+      document.body.replaceChildren();
+      location.replace('/');
+    }
+    el('reload').onclick = () => location.reload();
+    if (!form) {
+      store(key, null);
+      store(backup, null);
+    }
+    if (form) {
+      const fields = form.elements;
+      let pending;
+      try {
+        pending = JSON.parse(sessionStorage.getItem(key));
+      } catch {}
+      if (pending && ['title', 'text', 'version'].every((k) => typeof pending[k] === 'string')) {
+        for (const k of ['title', 'text', 'version']) fields.namedItem(k).value = pending[k];
+        dirty = true;
+        recover('Unsaved changes');
+      }
+      let saved;
+      try {
+        saved = JSON.parse(sessionStorage.getItem(backup));
+      } catch {}
+      if (saved && typeof saved.title === 'string' && typeof saved.text === 'string') {
+        const previous = document.createElement('details');
+        const label = document.createElement('summary');
+        const changes = document.createElement('pre');
+        label.textContent = 'Previous unsaved changes';
+        changes.textContent = JSON.stringify({ title: saved.title, text: saved.text }, null, 2);
+        previous.append(label, changes);
+        form.after(previous);
+      }
+      form.oninput = () => {
+        dirty = true;
+        if (!store(key, snapshot())) recover('Keep this tab open. The browser could not store the draft.');
+      };
+      // Only an explicit Save can replace another queued Save. Never
+      // replay a message, a retry, or a create operation.
+      let queued, editing;
+      const compose = location.pathname.startsWith('/compose/');
+      const command = (name) => name === 'send' || name === 'retry_reply';
+      const same = (a, b) => a.title === b.title && a.text === b.text;
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (revoked) return;
+        const button = event.submitter;
+        const ordinary = !compose && !command(button?.name);
+        if (saving) {
+          if (editing && ordinary) queued = snapshot();
+          return;
+        }
+        let data = snapshot();
+        dirty = saving = true;
+        editing = ordinary;
+        store(key, data);
+        const locked = [...fields].filter((input) => !input.disabled && (!ordinary || command(input.name)));
+        for (const input of locked) input.disabled = true;
+        el('retry').disabled = el('use-mac').disabled = el('copy').disabled = true;
+        try {
+          while (!revoked) {
+            const body = new URLSearchParams(data);
+            if (command(button?.name)) body.set(button.name, button.value);
+            const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+            if (ordinary) headers['X-Koala-Save'] = 'draft';
+            const reply = await fetch(location.pathname, {
+              method: 'POST',
+              mode: 'same-origin',
+              credentials: 'same-origin',
+              headers,
+              body,
+            });
+            if (revoked) return;
+            const version = ordinary && reply.status === 204 && reply.headers.get('X-Koala-Version');
+            if (!reply.ok || (!version && !reply.redirected)) {
+              recover('Could not save. Check for changes on the Mac.');
+              return;
+            }
+            if (ordinary) {
+              if (version) {
+                receipt = version;
+                fields.namedItem('version').value = version;
+              }
+              const current = snapshot();
+              const changed = !same(current, data);
+              if (changed || queued) {
+                const stored = store(key, current);
+                if (queued && version && !same(queued, data)) {
+                  data = { ...queued, version };
+                  queued = undefined;
+                  continue;
+                }
+                if (changed) {
+                  recover(
+                    stored ? 'Unsaved changes' : 'Keep this tab open. The browser could not store the draft.',
+                  );
+                  return;
+                }
+              }
+            }
+            store(key, null);
+            dirty = false;
+            if (compose) discard();
+            else location.reload();
+            return;
+          }
+        } catch {
+          if (!revoked) recover('Mac disconnected. Your changes are still in this tab.');
+        } finally {
+          queued = undefined;
+          saving = editing = false;
+          for (const input of locked) input.disabled = false;
+          el('retry').disabled = el('use-mac').disabled = el('copy').disabled = false;
+        }
+      };
+      el('retry').onclick = () => form.requestSubmit();
+      el('copy').onclick = async () => {
+        const { title, text } = snapshot();
+        try {
+          await navigator.clipboard.writeText(JSON.stringify({ title, text }, null, 2));
+          el('save-status').textContent = 'Copied';
+        } catch {
+          recover('Could not copy. Select the text to copy it.');
+        }
+      };
+      el('use-mac').onclick = () => {
+        if (!store(backup, snapshot())) {
+          recover('Could not keep a backup. Copy your changes first.');
+          return;
+        }
+        store(key, null);
+        location.reload();
+      };
+    }
+    const banner = el('workspace-connection');
+    let events, timer;
+    function stop() {
+      clearTimeout(timer);
+      if (events) {
+        events.onmessage = events.onerror = null;
+        events.close();
+        events = null;
+      }
+    }
+    function disconnected() {
+      if (!events || revoked) return;
+      el('connection-message').textContent =
+        events.readyState === EventSource.CLOSED ? 'Mac disconnected.' : 'Mac disconnected. Reconnecting…';
+      banner.hidden = false;
+    }
+    function watch() {
+      if (revoked) return;
+      stop();
+      // Each successful read ends the stream. EventSource reconnects after
+      // three seconds. Only report missed revisions or a permanent closure.
+      events = new EventSource('/bridge/events' + location.pathname);
+      timer = setTimeout(disconnected, 10000);
+      events.onerror = () => {
+        if (events.readyState === EventSource.CLOSED) disconnected();
+      };
+      events.onmessage = (event) => {
+        const { revision, editable, version } = JSON.parse(event.data);
+        if (!revision || (form && !editable)) {
+          stop();
+          discard();
+          return;
+        }
+        clearTimeout(timer);
+        timer = setTimeout(disconnected, 10000);
+        banner.hidden = true;
+        if (saving) return;
+        if (receipt && version === receipt) {
+          knownRevision = revision;
+          receipt = null;
+        }
+        if (revision === knownRevision) return;
+        if (dirty) {
+          recover('The Mac has newer changes.');
+        } else if (document.querySelector('iframe')) {
+          notice.hidden = false;
+        } else {
+          stop();
+          location.reload();
+        }
+      };
+    }
+    el('reconnect').onclick = watch;
+    addEventListener('pagehide', stop);
+    addEventListener('pageshow', watch);
+  })();
+</script>

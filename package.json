@@ -1,0 +1,14 @@
+{
+  "name": "koala",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "pack:mac:local": "bash pack-desktop.sh",
+    "test": "node --test verify-sharing.mjs"
+  },
+  "dependencies": {
+    "@highlightjs/cdn-assets": "11.11.1",
+    "@xterm/xterm": "6.0.0"
+  }
+}

@@ -1,0 +1,29 @@
+name: Koala checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  privacy:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 scripts/privacy.py
+      - run: brew install gitleaks
+      - run: gitleaks git --redact --no-banner --log-opts="--all"
+  desktop:
+    needs: privacy
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm test && node terminal-widths.cjs
+      - run: cargo build --locked --release --bin koala
+      - run: cargo test --locked --release --bin koala --features snapshots
