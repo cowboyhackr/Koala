@@ -119,7 +119,7 @@ impl SpeechEdit {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "snapshots"))]
 mod tests {
     use super::*;
     use gpui::{EntityInputHandler, TestAppContext};

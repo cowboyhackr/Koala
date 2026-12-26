@@ -43,6 +43,7 @@ if data.starts(with: Data("%PDF-".utf8)) {
     guard number <= count, let cg = CGImageSourceCreateThumbnailAtIndex(source, number - 1, options as CFDictionary) else { fail("Cannot read this image page.") }
     image = cg
 }
+#if KOALA_VISION_TABLES
 // Keep the original cell order and blank cells. Never infer a missing name or role.
 if #available(macOS 26.0, *), CommandLine.arguments.contains("--census") {
     var reader = RecognizeDocumentsRequest()
@@ -67,6 +68,7 @@ if #available(macOS 26.0, *), CommandLine.arguments.contains("--census") {
         }
     }
 }
+#endif
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
 request.usesLanguageCorrection = false

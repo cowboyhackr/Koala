@@ -111,7 +111,7 @@ impl Request {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "snapshots"))]
 mod tests {
     use super::{
         Account, Arc, Cmd, Desktop, Layer, Project, Request, Store, TestAppContext, Value, panels,

@@ -49,7 +49,7 @@ On macOS, packaging adds the document reader and computer control helpers. The d
 
 The desktop includes chats, projects, agents, schedules and a terminal. On Windows and Linux, user-selected HTTPS links open in the default browser. For PDF text and OCR, install Poppler and Tesseract on PATH. On Ubuntu use `sudo apt-get install poppler-utils tesseract-ocr`.
 
-Embedded WebKit, browser automation, native dictation, Apple Vision table recognition, computer control, sandboxed project checks and the Backbone import require macOS. Koala does not run restricted checks without a sandbox.
+Embedded WebKit, browser automation, native dictation, Apple Vision table recognition, computer control, sandboxed project checks and the Backbone import require macOS. Apple Vision table recognition requires both macOS 26 and the macOS 26 SDK or later. Earlier versions use standard OCR. Koala does not run restricted checks without a sandbox.
 
 ## First use
 

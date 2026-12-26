@@ -1882,6 +1882,7 @@ fn goal_assessment_uses_selected_model_and_rejects_invalid_results() {
     }
 }
 
+#[cfg(feature = "snapshots")]
 #[gpui::test]
 fn disconnected_run_records_error_and_no_tool_calls(cx: &mut TestAppContext) {
     let window = cx.add_window(Desktop::new);

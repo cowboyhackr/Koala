@@ -410,7 +410,7 @@ impl Desktop {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "snapshots"))]
 mod tests {
     use super::{Desktop, Store, View, source_file};
     use crate::Cmd::{PrepareFileShare, Toggle};

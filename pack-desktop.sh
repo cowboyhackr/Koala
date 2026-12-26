@@ -37,7 +37,12 @@ plutil -replace CFBundleDisplayName -string "Koala" "$plist"
 plutil -insert NSMicrophoneUsageDescription -string "Dictate text in Koala." "$plist"
 plutil -insert NSSpeechRecognitionUsageDescription -string "Transcribe dictation on this Mac." "$plist"
 helper="$app/Contents/MacOS/KoalaDocumentReader"
-/usr/bin/swiftc -O -target "$(uname -m)-apple-macos14.0" platform/DocumentReader.swift -o "$helper"
+sdk=$(xcrun --sdk macosx --show-sdk-version)
+reader_flags=(-O -target "$(uname -m)-apple-macos14.0")
+if (( ${sdk%%.*} >= 26 )); then
+  reader_flags+=(-D KOALA_VISION_TABLES)
+fi
+/usr/bin/swiftc "${reader_flags[@]}" platform/DocumentReader.swift -o "$helper"
 codesign --force --options runtime --timestamp=none --sign "$identity" "$helper"
 helper="$app/Contents/MacOS/KoalaComputerUse"
 /usr/bin/swiftc -O -D KOALA_PACKAGED -target "$(uname -m)-apple-macos14.0" platform/ComputerUse.swift -o "$helper"
