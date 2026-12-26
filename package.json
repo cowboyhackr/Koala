@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "package": "node scripts/package.mjs",
     "pack:mac:local": "bash pack-desktop.sh",
     "test": "node --test verify-sharing.mjs"
   },

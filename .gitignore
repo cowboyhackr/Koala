@@ -47,3 +47,9 @@ logs/
 results/
 screenshots/
 private/
+
+*.AppImage
+*.exe
+*.msi
+*.deb
+*.rpm

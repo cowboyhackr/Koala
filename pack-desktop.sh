@@ -2,11 +2,17 @@
 # Build the native Mac app and sign both helpers with the same identity.
 set -euo pipefail
 cd "$(dirname "$0")"
-identity="${KOALA_SIGNING_IDENTITY:?Set the Apple development signing identity}"
-if [[ "$identity" == "-" ]]; then echo "Select a stable signing identity." >&2; exit 1; fi
+if [[ "${1:-}" == "--development" ]]; then
+  identity="-"
+  output="dist/local"
+else
+  identity="${KOALA_SIGNING_IDENTITY:?Set the Apple development signing identity}"
+  if [[ "$identity" == "-" ]]; then echo "Select a stable signing identity." >&2; exit 1; fi
+  output="dist"
+fi
 target="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --manifest-path Cargo.toml --release --locked --bin koala
-mkdir -p dist
+mkdir -p "$output"
 stage=$(mktemp -d "$PWD/dist/.gpui.XXXXXXXX")
 app="$stage/Koala.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/GPUI.iconset"
@@ -39,8 +45,12 @@ codesign --force --options runtime --timestamp=none --sign "$identity" "$helper"
 codesign --force --options runtime --timestamp=none --entitlements platform/permissions.plist --sign "$identity" "$app"
 codesign --verify --strict --deep "$app"
 team=$(codesign -dv --verbose=4 "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-[[ -n "$team" && "$team" != "not set" ]]
-old="dist/Koala.app"
+if [[ "$identity" == "-" ]]; then
+  [[ "$team" == "not set" ]]
+else
+  [[ -n "$team" && "$team" != "not set" ]]
+fi
+old="$output/Koala.app"
 if [[ -e "$old" ]]; then
   codesign --verify --strict "$old"
   details=$(codesign -dv --verbose=4 "$old" 2>&1)

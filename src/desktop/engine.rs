@@ -66,7 +66,7 @@ pub fn endpoint(server: &str, chat: bool) -> Result<(String, bool)> {
     });
     Ok((u.into(), compat))
 }
-#[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
+#[cfg(not(any(test, feature = "snapshots")))]
 fn secret(server: &str, update: Option<&str>) -> Result<Option<String>> {
     let (tag, _) = crate::local_api::parts(server)?;
     let mut account = endpoint(server, false)?.0;
@@ -78,7 +78,7 @@ fn secret(server: &str, update: Option<&str>) -> Result<Option<String>> {
     }
     crate::vault::model_key(&account, update)
 }
-#[cfg(any(not(target_os = "macos"), test, feature = "snapshots"))]
+#[cfg(any(test, feature = "snapshots"))]
 fn secret(_: &str, update: Option<&str>) -> Result<Option<String>> {
     if update.is_some() {
         Err("Secure storage is unavailable.".into())

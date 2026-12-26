@@ -1,13 +1,16 @@
-//! Owner-only macOS credential files. The workspace key never enters a tool,
+//! Platform-protected credential files. The workspace key never enters a tool,
 //! saved request, connection definition or exported workspace.
 use super::{UNAVAILABLE, Vault};
 use crate::store::{Result, atomic_write, create_private};
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs,
     io::{ErrorKind, Read},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -17,7 +20,9 @@ const LIMIT: usize = 8192;
 const MISSING: &str = "The saved credential is unavailable. Reconnect in Settings.";
 
 fn check(meta: &fs::Metadata, directory: bool) -> Result<()> {
+    #[cfg(unix)]
     let mode = if directory { 0o700 } else { 0o600 };
+    #[cfg(unix)]
     // SAFETY: geteuid has no preconditions and does not hold references.
     if meta.uid() != unsafe { libc::geteuid() }
         || meta.mode() & 0o7777 != mode
@@ -26,14 +31,25 @@ fn check(meta: &fs::Metadata, directory: bool) -> Result<()> {
     {
         return Err(UNSAFE.into());
     }
+    #[cfg(windows)]
+    if (meta.file_attributes()
+        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT)
+        != 0
+        || (directory && !meta.is_dir())
+        || (!directory && !meta.is_file())
+    {
+        return Err(UNSAFE.into());
+    }
     Ok(())
 }
 fn read(path: &Path, limit: usize) -> Result<Option<Zeroizing<Vec<u8>>>> {
-    let f = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    let f = match options.open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(UNSAFE.into()),
@@ -48,6 +64,7 @@ fn read(path: &Path, limit: usize) -> Result<Option<Zeroizing<Vec<u8>>>> {
     }
     Ok(Some(bytes))
 }
+#[cfg(target_os = "macos")]
 pub(super) fn import_key(path: PathBuf) -> Result<Vault> {
     Ok(Files::open(path, true)?.vault)
 }
@@ -57,23 +74,42 @@ struct Files {
 }
 impl Files {
     fn open(root: PathBuf, existing: bool) -> Result<Self> {
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        directory.mode(0o700);
         if !existing
-            && let Err(e) = fs::DirBuilder::new().mode(0o700).create(&root)
+            && let Err(e) = directory.create(&root)
             && e.kind() != ErrorKind::AlreadyExists
         {
             return Err(UNSAFE.into());
         }
         check(&fs::symlink_metadata(&root).map_err(|_| UNAVAILABLE)?, true)?;
         let path = root.join("workspace.key");
-        let key = match read(&path, 32)? {
+        let stored_key = || -> Result<Option<Zeroizing<Vec<u8>>>> {
+            #[cfg(windows)]
+            {
+                read(&path, LIMIT)?
+                    .map(|data| super::windows::key(&data, false))
+                    .transpose()
+            }
+            #[cfg(unix)]
+            {
+                read(&path, 32)
+            }
+        };
+        let key = match stored_key()? {
             Some(bytes) => bytes,
             None if !existing && fs::read_dir(&root).map_err(|_| UNSAFE)?.next().is_none() => {
                 let mut bytes = Zeroizing::new(vec![0; 32]);
                 SystemRandom::new()
                     .fill(&mut bytes)
                     .map_err(|_| UNAVAILABLE)?;
-                create_private(&path, &bytes).map_err(|_| UNAVAILABLE)?;
-                let stored = read(&path, 32)?.ok_or(UNAVAILABLE)?;
+                #[cfg(windows)]
+                let encoded = super::windows::key(&bytes, true)?;
+                #[cfg(unix)]
+                let encoded = &bytes;
+                create_private(&path, &encoded).map_err(|_| UNAVAILABLE)?;
+                let stored = stored_key()?.ok_or(UNAVAILABLE)?;
                 if bytes != stored {
                     return Err(UNAVAILABLE.into());
                 }
@@ -123,20 +159,41 @@ impl Files {
     }
 }
 
-#[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
+#[cfg(not(any(test, feature = "snapshots")))]
 fn files(existing: bool) -> Result<Files> {
+    #[cfg(target_os = "macos")]
     let root = crate::home().with_file_name(super::KEY_DIR);
+    #[cfg(not(target_os = "macos"))]
+    let root = crate::home().join(super::KEY_DIR);
     Files::open(root, existing)
 }
-#[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
+#[cfg(not(any(test, feature = "snapshots")))]
 pub(super) fn load(existing: bool) -> Result<Vault> {
     Ok(files(existing)?.vault)
 }
-#[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
+#[cfg(not(any(test, feature = "snapshots")))]
 pub(crate) fn model_key(account: &str, change: Option<&str>) -> Result<Option<String>> {
     files(true)?.credential(account, change)
 }
-#[cfg(test)]
+#[test]
+fn model_credentials_reopen_without_falling_back_to_plaintext() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("keys");
+    let store = Files::open(root.clone(), false).unwrap();
+    store.credential("a", Some("sample")).unwrap();
+    drop(store);
+    let saved = Files::open(root.clone(), true).unwrap();
+    assert_eq!(
+        saved.credential("a", None).unwrap().as_deref(),
+        Some("sample")
+    );
+    assert!(saved.credential("b", None).unwrap().is_none());
+    fs::remove_file(root.join("workspace.key")).unwrap();
+    assert!(Files::open(root.clone(), true).is_err());
+    assert!(Files::open(root, false).is_err());
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};

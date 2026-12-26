@@ -1,7 +1,9 @@
 //! The desktop loads its workspace key from an owner-only local file.
-#[cfg(all(unix, any(test, all(target_os = "macos", not(feature = "snapshots")))))]
+#[cfg(any(test, not(feature = "snapshots")))]
 mod files;
-#[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
+#[cfg(all(windows, any(test, not(feature = "snapshots"))))]
+mod windows;
+#[cfg(not(any(test, feature = "snapshots")))]
 pub(crate) use files::model_key;
 #[cfg(all(target_os = "macos", any(test, not(feature = "snapshots"))))]
 pub(super) fn import_key(path: std::path::PathBuf) -> Result<Vault> {
@@ -33,7 +35,7 @@ pub const RECOVERY: &[u8] = b"com.backbone.gpui/recovery/v1";
 pub struct Vault(Option<Arc<LessSafeKey>>);
 
 impl Vault {
-    #[cfg(any(test, all(target_os = "macos", not(feature = "snapshots"))))]
+    #[cfg(any(test, not(feature = "snapshots")))]
     pub(super) fn from_key(key: &[u8]) -> Result<Self> {
         let key = aead::UnboundKey::new(&aead::AES_256_GCM, key).map_err(|_| UNAVAILABLE)?;
         Ok(Self(Some(Arc::new(LessSafeKey::new(key)))))
@@ -91,12 +93,12 @@ impl Vault {
     }
 }
 
-#[cfg(all(target_os = "macos", not(any(test, feature = "snapshots"))))]
+#[cfg(not(any(test, feature = "snapshots")))]
 pub fn platform(existing: bool) -> Result<Vault> {
     files::load(existing)
 }
 
-#[cfg(any(not(target_os = "macos"), test, feature = "snapshots"))]
+#[cfg(any(test, feature = "snapshots"))]
 pub fn platform(existing: bool) -> Result<Vault> {
     if existing {
         Err(UNAVAILABLE.into())

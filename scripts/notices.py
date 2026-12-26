@@ -1,4 +1,4 @@
-"""Collect the license texts from locked dependencies for the current Mac."""
+"""Collect the license texts from locked dependencies for the current host."""
 from pathlib import Path
 import json
 import subprocess
@@ -24,9 +24,9 @@ for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
         missing.append(label)
     for path in sorted(files):
         if path.is_file():
-            text = path.read_text(errors="replace").strip()
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
             texts.setdefault(text, []).append(label)
-with Path(sys.argv[1]).open("w") as out:
+with Path(sys.argv[1]).open("w", encoding="utf-8") as out:
     for text, names in texts.items():
         out.write("\n".join(sorted(set(names))) + "\n\n" + text + "\n\n")
     if missing:
