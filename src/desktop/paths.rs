@@ -23,6 +23,21 @@ fn single_link(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+// Saved grants and model paths always use forward slashes. Only convert
+// values already produced by the filesystem, never untrusted path input.
+pub(crate) fn display(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
+pub(crate) fn child(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
 fn clean(path: &str) -> Result<&str> {
     let name = path
         .strip_prefix("./")

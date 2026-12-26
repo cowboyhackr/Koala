@@ -2037,27 +2037,21 @@ impl Desktop {
                             .iter()
                             .find(|c| c.id == self.folder && c.writable)
                             .ok_or("Select a writable folder.")?;
-                        let candidate = PathBuf::from(&self.path).join(&name);
+                        let candidate = crate::paths::child(&self.path, &name);
                         if kind == Layer::NewFolder {
-                            c.create_folder(
-                                candidate.to_str().ok_or("Invalid folder name.")?,
-                                None,
-                            )?;
+                            c.create_folder(&candidate, None)?;
                             self.files = c.list(&self.path)?;
                             self.panel.overlay = None;
                             return Ok(());
                         }
-                        let path = c.new_file(candidate.to_str().ok_or("Invalid name.")?)?;
+                        let path = c.new_file(&candidate)?;
                         std::fs::OpenOptions::new()
                             .create_new(true)
                             .write(true)
                             .open(&path)
                             .map_err(|e| e.to_string())?;
                         self.files = c.list(&self.path)?;
-                        self.file = PathBuf::from(&self.path)
-                            .join(name)
-                            .to_string_lossy()
-                            .into_owned();
+                        self.file = candidate;
                         self.track_file();
                         self.original.clear();
                         self.put("source", "");
@@ -3033,7 +3027,7 @@ impl FileTab {
                         .enumerate()
                         .any(|(i, other)| i != index && other.ends_with(&suffix))
                     {
-                        return suffix.display().to_string();
+                        return crate::paths::display(&suffix);
                     }
                 }
                 format!("{} ({})", path.display(), index + 1)

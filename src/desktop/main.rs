@@ -4955,6 +4955,22 @@ fn verify_profile_restart() -> store::Result<()> {
     Ok(())
 }
 fn main() {
+    // A concurrent Cargo build can replace the snapshot binary. A production
+    // executable must never open a workspace for a capture or comparison.
+    #[cfg(not(feature = "snapshots"))]
+    if std::env::var_os("BB_SNAPSHOT").is_some()
+        || std::env::var_os("BB_VIEW").is_some()
+        || matches!(std::env::args_os().nth(1).as_deref().and_then(|a| a.to_str()),
+            Some("--compare-views" | "--check-preview-storage" | "--snapshot-build"))
+    {
+        eprintln!("This operation requires a snapshot build.");
+        std::process::exit(2);
+    }
+    #[cfg(feature = "snapshots")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--snapshot-build")) {
+        println!("Koala snapshot build");
+        return;
+    }
     #[cfg(all(target_os = "macos", feature = "snapshots"))]
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--check-preview-storage"))

@@ -3884,10 +3884,7 @@ impl Desktop {
                     }
                 }
                 for (name, is_dir) in &self.files {
-                    let path = PathBuf::from(&self.path)
-                        .join(name)
-                        .to_string_lossy()
-                        .into_owned();
+                    let path = crate::paths::child(&self.path, name);
                     let cmd = if *is_dir {
                         Browse(self.folder.clone(), path)
                     } else {

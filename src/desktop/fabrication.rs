@@ -596,8 +596,8 @@ impl crate::Desktop {
                             let base = p.dir.join("code").join(key);
                             path.strip_prefix(base)
                                 .ok()
-                                .and_then(|rel| rel.to_str())
-                                .is_some_and(crate::chat_folder::valid)
+                                .is_some_and(|rel| rel.to_str().is_some()
+                                    && crate::chat_folder::valid(&crate::paths::display(rel)))
                         })
                     })
                 });

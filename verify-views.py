@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import os
 import struct
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ connection execution execution-list repository disabled-connection disabled-list
 """.split()
 
 
-def build():
+def build(directory):
     command = [
         "cargo", "build", "--release", "--locked", "--offline", "--features",
         "snapshots", "--bin", "koala", "--message-format=json",
@@ -37,7 +38,15 @@ def build():
         obj = json.loads(line)
         if obj.get("executable") and obj["target"]["name"] == "koala":
             assert "snapshots" in obj["features"]
-            return obj["executable"]
+            # Retain a private executable even if Cargo rebuilds the release target.
+            path = Path(directory) / Path(obj["executable"]).name
+            shutil.copy2(obj["executable"], path)
+            verified = subprocess.check_output(
+                [path, "--snapshot-build"], timeout=15,
+                env=dict(os.environ, HOME=directory, USERPROFILE=directory, BB_VIEW="verify"))
+            if verified.strip() != b"Koala snapshot build":
+                raise RuntimeError("Missing isolated snapshot executable")
+            return str(path)
     raise RuntimeError("Missing snapshot build")
 
 
@@ -45,7 +54,7 @@ def capture(binary, output, view, width):
     path = output / f"{view}-{width}.png"
     with tempfile.TemporaryDirectory(prefix="gpui-view-") as profile:
         env = dict(os.environ, BB_VIEW=view, BB_WIDTH=str(width),
-                   BB_SNAPSHOT=str(path), TMPDIR=profile)
+                   BB_SNAPSHOT=str(path), TMPDIR=profile, HOME=profile, USERPROFILE=profile)
         subprocess.run([binary], env=env, timeout=15, check=True)
     with path.open("rb") as image:
         header = image.read(24)
@@ -58,7 +67,8 @@ def capture(binary, output, view, width):
 
 if __name__ == "__main__":
     subprocess.run(["node", "--test", "verify-sharing.mjs"], cwd=ROOT, check=True, timeout=30)
-    executable = build()
+    sandbox = tempfile.TemporaryDirectory(prefix="koala-verify-")
+    executable = build(sandbox.name)
     if sys.platform == "darwin":
         subprocess.run([executable, "--check-preview-storage"], cwd=ROOT, check=True, timeout=25)
     subprocess.run(["cargo", "test", "--locked", "--offline", "--release",
