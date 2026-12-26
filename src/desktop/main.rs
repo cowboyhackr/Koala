@@ -505,7 +505,9 @@ impl Desktop {
         .detach();
         {
             a.dirty |= a.data.restore_schedules(now());
-            a.discover_models(false, cx);
+            if SMOKE_HOME.get().is_none() {
+                a.discover_models(false, cx);
+            }
             a.backup_research(cx);
             let owner = cx.weak_entity();
             let window_id = w.window_handle().window_id();
@@ -4909,7 +4911,12 @@ impl Drop for Desktop {
         self.stop_work();
     }
 }
+// The release executable can exercise real rendering without using saved data.
+static SMOKE_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 fn home() -> PathBuf {
+    if let Some(path) = SMOKE_HOME.get() {
+        return path.clone();
+    }
     #[cfg(feature = "snapshots")]
     {
         std::env::temp_dir().join(format!("koala-test-{}", id()))
@@ -5031,6 +5038,13 @@ fn main() {
         }
         return;
     }
+    let _temporary = if action.as_deref() == Some(std::ffi::OsStr::new("--smoke-test")) {
+        let dir = tempfile::tempdir().expect("Create a temporary profile");
+        SMOKE_HOME.set(dir.path().join("profile")).unwrap();
+        Some(dir)
+    } else {
+        None
+    };
     let application = gpui_platform::application();
     #[cfg(target_os = "macos")]
     application.on_reopen(|cx| present_desktop(cx, None));
@@ -5103,7 +5117,11 @@ fn present_desktop(cx: &mut App, initial: Option<Cmd>) {
         cx.activate(true);
         return;
     }
-    let width = 1180.;
+    let width = if SMOKE_HOME.get().is_some() && std::env::args().nth(2).as_deref() == Some("390") {
+        390.
+    } else {
+        1180.
+    };
     #[cfg(feature = "snapshots")]
     let width = std::env::var("BB_WIDTH")
         .ok()

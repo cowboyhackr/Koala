@@ -8003,6 +8003,16 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if SMOKE_HOME.get().is_some() {
+            assert!(!self.blocked && self.profile.is_some(), "Clean profile did not open");
+            w.on_next_frame(|window, cx| {
+                let size = window.viewport_size();
+                assert!(size.width > px(300.) && size.height > px(300.));
+                println!("Koala frame ready");
+                cx.quit();
+            });
+            w.request_animation_frame();
+        }
         self.sync_panel_screen(w, cx);
         if self.model_selector_disabled(&self.panel.dropdown) {
             self.panel.dropdown.clear();

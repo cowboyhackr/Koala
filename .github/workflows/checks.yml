@@ -6,7 +6,7 @@ jobs:
   privacy:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -15,15 +15,42 @@ jobs:
       - run: gitleaks git --redact --no-banner --log-opts="--all"
   desktop:
     needs: privacy
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Linux graphics and build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake clang libclang-dev libssl-dev libfontconfig1-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-xcb-dev libxi-dev libasound2-dev libzstd-dev libsqlite3-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcb-xkb-dev libegl-dev libdbus-1-dev libudev-dev libglib2.0-dev mesa-vulkan-drivers xvfb xauth dbus-x11 fonts-dejavu-core
+      - run: rustup update stable --no-self-update
       - run: npm ci --ignore-scripts
-      - run: npm test && node terminal-widths.cjs
+      - run: npm test
+      - run: node terminal-widths.cjs
       - run: cargo build --locked --release --bin koala
-      - run: cargo test --locked --release --bin koala --features snapshots
+      - name: Render two windows on Linux
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" python3 scripts/smoke.py target/release/koala
+      - name: Render two windows on Windows
+        if: runner.os == 'Windows'
+        run: python scripts/smoke.py target/release/koala.exe
+      - name: Render two windows on macOS
+        if: runner.os == 'macOS'
+        run: python3 scripts/smoke.py target/release/koala
+      - if: runner.os == 'macOS'
+        run: cargo test --locked --release --bin koala --features snapshots
+      - if: runner.os != 'macOS'
+        run: cargo test --locked --release --bin koala
