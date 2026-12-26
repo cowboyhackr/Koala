@@ -257,15 +257,15 @@ impl Desktop {
         if self.recovery.confirm {
             return notice
                 .child(warning(
-                    "Replace unsaved changes with the Mac version? A backup will stay on this Mac."
+                    "Replace unsaved changes with the saved version? Koala will keep a local backup."
                         .into(),
                 ))
                 .child(self.button("Cancel", ConfirmRestore(false), cx))
-                .child(self.button("Use Mac version", RestoreSaved, cx));
+                .child(self.button("Use saved version", RestoreSaved, cx));
         }
         notice
             .child(warning(format!(
-                "Changes are not saved to the Mac. {}",
+                "Could not save changes. {}",
                 self.recovery.failure
             )))
             .child(self.button("Retry save", RetrySave, cx))
@@ -278,7 +278,7 @@ impl Desktop {
                 CopyUnsaved,
                 cx,
             ))
-            .child(self.button("Use Mac version", ConfirmRestore(true), cx))
+            .child(self.button("Use saved version", ConfirmRestore(true), cx))
     }
     pub fn unsaved(&self) -> Result<String> {
         let disk = self.profile.as_ref().ok_or("No workspace.")?.load()?;

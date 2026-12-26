@@ -7,4 +7,4 @@ apt-get install -y build-essential pkg-config cmake clang libclang-dev libssl-de
   libxcb-xfixes0-dev libx11-xcb-dev libxi-dev libasound2-dev libzstd-dev \
   libsqlite3-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev \
   libxcb-xkb-dev libegl-dev libdbus-1-dev libudev-dev libglib2.0-dev \
-  mesa-vulkan-drivers fonts-dejavu-core
+  mesa-vulkan-drivers fonts-dejavu-core xdg-utils curl

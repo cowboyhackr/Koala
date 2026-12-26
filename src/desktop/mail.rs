@@ -443,10 +443,35 @@ fn authorize(a: &mut Account, client: &str, secret: &str, stop: &crate::Cancel) 
     if stop.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Sign-in canceled.".into());
     }
-    std::process::Command::new("/usr/bin/open")
+    #[cfg(target_os = "macos")]
+    let browser = "/usr/bin/open";
+    #[cfg(target_os = "linux")]
+    let browser = "xdg-open";
+    #[cfg(unix)]
+    std::process::Command::new(browser)
         .arg(url.as_str())
         .spawn()
         .map_err(|_| "Open the sign-in browser.")?;
+    #[cfg(windows)]
+    {
+        use std::ptr::null;
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let address: Vec<u16> = url.as_str().encode_utf16().chain([0]).collect();
+        // Use the default URL handler directly. Never pass OAuth parameters to a shell.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                null(),
+                address.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize <= 32 {
+            return Err("Open the sign-in browser.".into());
+        }
+    }
     let end = Instant::now() + Duration::from_secs(120);
     loop {
         if stop.load(std::sync::atomic::Ordering::Acquire) {

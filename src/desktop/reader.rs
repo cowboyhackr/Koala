@@ -1,4 +1,6 @@
 pub mod census;
+#[cfg(any(test, not(target_os = "macos")))]
+mod portable;
 use super::{capabilities::Grants, engine, services, store::*};
 use serde_json::{Value, json};
 use std::{
@@ -8,6 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(target_os = "macos"))]
+fn extract(_: &Path, bytes: Vec<u8>, page: u64, ocr: bool, table: bool) -> Result<Value> {
+    portable::read(bytes, page, ocr, table)
+}
+#[cfg(target_os = "macos")]
 fn extract(helper: &Path, bytes: Vec<u8>, page: u64, ocr: bool, table: bool) -> Result<Value> {
     let mut command = Command::new(helper);
     if ocr || table {
@@ -40,22 +47,33 @@ pub(crate) fn manual_page(bytes: Vec<u8>, page: u64) -> Result<String> {
         .map(str::to_owned)
         .ok_or_else(|| "No readable text.".into())
 }
-fn run_reader(mut command: Command, bytes: Vec<u8>, seconds: u64) -> Result<Value> {
+fn run_reader(command: Command, bytes: Vec<u8>, seconds: u64) -> Result<Value> {
+    let bytes = run_bytes(command, bytes, seconds, 1_048_576)?;
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid document reader response.".into())
+}
+fn run_bytes(mut command: Command, bytes: Vec<u8>, seconds: u64, limit: u64) -> Result<Vec<u8>> {
     crate::tool_settings::remaining(Duration::MAX)?;
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "Install the signed document reader with Koala.")?;
+        .map_err(|_| "Cannot start the document reader.")?;
     let mut input = child.stdin.take().unwrap();
+    let mut errors = child.stderr.take().unwrap();
+    let diagnostic = std::thread::spawn(move || {
+        let mut message = Vec::new();
+        let _ = errors.by_ref().take(2048).read_to_end(&mut message);
+        let _ = std::io::copy(&mut errors, &mut std::io::sink());
+        message
+    });
     let write = std::thread::spawn(move || input.write_all(&bytes));
     let mut output = child.stdout.take().unwrap();
     let read = std::thread::spawn(move || {
         let mut result = Vec::new();
         output
             .by_ref()
-            .take(1_048_577)
+            .take(limit + 1)
             .read_to_end(&mut result)
             .map(|_| result)
     });
@@ -77,8 +95,9 @@ fn run_reader(mut command: Command, bytes: Vec<u8>, seconds: u64) -> Result<Valu
     let result = child
         .wait_with_output()
         .map_err(|_| "Cannot read document.")?;
+    let errors = diagnostic.join().unwrap_or_default();
     if !result.status.success() {
-        let message = String::from_utf8_lossy(&result.stderr);
+        let message = String::from_utf8_lossy(&errors);
         return Err(if message.trim().is_empty() {
             "Document extraction failed.".into()
         } else {
@@ -93,9 +112,10 @@ fn run_reader(mut command: Command, bytes: Vec<u8>, seconds: u64) -> Result<Valu
         .join()
         .map_err(|_| "Document read failed.")?
         .map_err(|_| "Document read failed.")?;
-    let data: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Invalid document reader response.")?;
-    Ok(data)
+    if bytes.len() as u64 > limit {
+        return Err("Document reader output exceeds the limit.".into());
+    }
+    Ok(bytes)
 }
 fn transcribe(root: &Path, bytes: Vec<u8>, boxes: Value) -> Result<Value> {
     let python = root.join("env/bin/python");
@@ -303,30 +323,7 @@ fn invalid_page_or_unapproved_source_does_not_reach_reader() {
 #[ignore = "Run with the packaged macOS document helper"]
 fn pdf_text_and_vision() {
     let helper = std::env::var_os("BB_TEST_DOCUMENT_READER").unwrap();
-    // A generated PDF keeps the fixture independent of user files and installed fonts.
-    let content = "BT /F1 20 Tf 32 232 Td (Native document check) Tj ET";
-    let stream = format!(
-        "<< /Length {} >>\nstream\n{content}\nendstream",
-        content.len()
-    );
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        &stream,
-    ];
-    let mut pdf = "%PDF-1.4\n".to_string();
-    let mut xref = "xref\n0 6\n0000000000 65535 f \n".to_string();
-    for (i, obj) in objects.iter().enumerate() {
-        xref.push_str(&format!("{:010} 00000 n \n", pdf.len()));
-        pdf.push_str(&format!("{} 0 obj\n{obj}\nendobj\n", i + 1));
-    }
-    pdf.push_str(&format!(
-        "{xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-        pdf.len()
-    ));
-    let input = pdf.into_bytes();
+    let input = sample_pdf();
     for ocr in [false, true] {
         let v = extract(Path::new(&helper), input.clone(), 1, ocr, false).unwrap();
         assert_eq!(v["text"].as_str().unwrap().trim(), "Native document check");
@@ -360,4 +357,49 @@ fn local_line_review() {
     assert!(result["alternatives"].as_array().unwrap().iter().any(|s| {
         s["text"].as_str().unwrap().eq_ignore_ascii_case("Outline") && s["confirmed"] == false
     }));
+}
+
+#[cfg(test)]
+fn sample_pdf() -> Vec<u8> {
+    // A generated PDF keeps the fixture independent of user files and installed fonts.
+    let content = "BT /F1 20 Tf 32 232 Td (Native document check) Tj ET";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        &stream,
+    ];
+    let mut pdf = "%PDF-1.4\n".to_string();
+    let mut xref = "xref\n0 6\n0000000000 65535 f \n".to_string();
+    for (i, obj) in objects.iter().enumerate() {
+        xref.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{obj}\nendobj\n", i + 1));
+    }
+    pdf.push_str(&format!(
+        "{xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+        pdf.len()
+    ));
+    pdf.into_bytes()
+}
+
+#[test]
+#[ignore = "Requires Poppler"]
+fn portable_pdf() {
+    let record = portable::read(sample_pdf(), 1, false, false).unwrap();
+    assert_eq!(record["text"], "Native document check");
+    assert_eq!(record["method"], "pdf");
+    assert!(portable::read(sample_pdf(), 2, false, false).is_err());
+}
+
+#[test]
+#[ignore = "Requires Poppler and Tesseract"]
+fn portable_ocr() {
+    let record = portable::read(sample_pdf(), 1, true, false).unwrap();
+    assert!(record["text"].as_str().unwrap().contains("document"));
+    assert_eq!(record["method"], "ocr");
 }

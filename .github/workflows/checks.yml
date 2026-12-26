@@ -37,7 +37,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo sh scripts/linux-build-deps.sh
-          sudo apt-get install -y xvfb xauth dbus-x11 desktop-file-utils
+          sudo apt-get install -y xvfb xauth dbus-x11 desktop-file-utils poppler-utils tesseract-ocr
+      - name: Verify AppImage tools
+        if: runner.os == 'Linux'
+        run: |
           sh scripts/linux-package-tools.sh
           echo "APPIMAGETOOL=$PWD/dist/tools/appimagetool" >> "$GITHUB_ENV"
           echo "APPIMAGE_RUNTIME=$PWD/dist/tools/runtime" >> "$GITHUB_ENV"
@@ -57,3 +60,6 @@ jobs:
         if: runner.os == 'macOS'
         run: python3 scripts/smoke.py dist/local/Koala.app/Contents/MacOS/koala
       - run: cargo test --locked --release --bin koala --features snapshots
+      - name: Read a synthetic PDF and scan on Linux
+        if: runner.os == 'Linux'
+        run: cargo test --locked --release --bin koala --features snapshots reader::portable_ -- --ignored

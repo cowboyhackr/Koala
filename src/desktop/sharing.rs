@@ -453,7 +453,7 @@ fn post(
         }
     }
     if request.starts_with("POST /agent/") {
-        return "HTTP/1.1 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nCheck run status and permission on the Mac before trying again.".into();
+        return "HTTP/1.1 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nCheck run status and permission in Koala before trying again.".into();
     }
     "HTTP/1.1 409 Conflict\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nCould not save. Reload and check editing access.".into()
 }

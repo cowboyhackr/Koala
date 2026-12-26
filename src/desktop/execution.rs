@@ -223,10 +223,15 @@ impl crate::Desktop {
 mod tests {
     use super::*;
     use serde_json::json;
+    const PRINT: &str = if cfg!(windows) {
+        r"C:\Tools\printf.exe"
+    } else {
+        "/usr/bin/printf"
+    };
     fn sample() -> (Scope, Vec<Connection>) {
         let command = Command {
             id: "verify".into(),
-            executable: "/usr/bin/printf".into(),
+            executable: PRINT.into(),
             args: vec!["private argument".into()],
             timeout: 3,
             outputs: vec![],
@@ -268,7 +273,7 @@ mod tests {
         assert!(
             prompt.contains("verify")
                 && !prompt.contains("private argument")
-                && !prompt.contains("/usr/bin/printf")
+                && !prompt.contains(PRINT)
         );
         assert!(!s.connections[1].folder_connection());
         let action = json!({"tool":"project_checks","connection":"checks","commandId":"verify"});
@@ -285,10 +290,7 @@ mod tests {
             assert_eq!(other.seconds, expected);
         }
         assert!(target.files.check.is_empty());
-        assert_eq!(
-            target.program.check,
-            ["/usr/bin/printf", "private argument"]
-        );
+        assert_eq!(target.program.check, [PRINT, "private argument"]);
         scope.connections.remove(0);
         assert!(crate::engine::tool(&scope, &s.connections, &action, "test").is_err());
         scope.instructions.clear();

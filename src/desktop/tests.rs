@@ -3216,7 +3216,7 @@ fn execution_editor_preserves_a_command_after_reordering(cx: &mut TestAppContext
         a.dispatch(Choose("exec_files".into(), "files".into()), cx);
         a.dispatch(Choose("edit_commands".into(), "add".into()), cx);
         a.put("cmd_id1", "verify");
-        a.put("cmd_exe1", "/usr/bin/printf");
+        a.put("cmd_exe1", if cfg!(windows) { r"C:\Tools\printf.exe" } else { "/usr/bin/printf" });
         a.put("cmd_args1", "%s\nexample text");
         a.dispatch(Save, cx);
         assert_eq!(a.modal, Some(Modal::Connection));
@@ -5102,8 +5102,10 @@ fn script_names_allocate_stable_ids_without_reusing_grants(cx: &mut TestAppConte
             a.dispatch(show(Layer::Script, ""), cx);
             a.put("ext_name", "Café — script");
             a.put("ext_description", "Cat");
-            a.put("ext_command", "  /bin/cat  ");
-            a.put("ext_directory", " /tmp ");
+            let command = std::env::current_exe().unwrap();
+            let dir = command.parent().unwrap();
+            a.put("ext_command", format!("  {}  ", command.display()));
+            a.put("ext_directory", format!(" {} ", dir.display()));
             a.put("ext_arguments", "a b\r\n\r\n  c  \r\n");
             a.dispatch(op(Commit), cx);
             let key = "koala-cafe-script-3";
@@ -5113,8 +5115,8 @@ fn script_names_allocate_stable_ids_without_reusing_grants(cx: &mut TestAppConte
             a.dispatch(op(Commit), cx);
             let tool = a.data.ext.catalog.last().unwrap();
             assert_eq!((tool.id.as_str(), tool.name.as_str()), (key, "Other"));
-            assert_eq!(tool.command, "/bin/cat");
-            assert_eq!(tool.directory, "/tmp");
+            assert_eq!(tool.command, command.to_string_lossy());
+            assert_eq!(tool.directory, dir.to_string_lossy());
             assert_eq!(tool.arguments, ["a b", "", "  c  ", ""]);
             assert!(!tool.enabled);
             let saved = vec!["embedded\nnewline".to_string(), String::new()];
@@ -8561,7 +8563,7 @@ fn project_grant_limit_keeps_saved_tools_and_allows_legacy_reductions(cx: &mut T
             a.dispatch(show(Layer::Script, ""), cx);
             a.put("ext_name", "Local formatter");
             a.put("ext_description", "Format text");
-            a.put("ext_command", "/bin/cat");
+            a.put("ext_command", std::env::current_exe().unwrap().display().to_string());
             a.dispatch(op(Commit), cx);
             assert!(a.error.contains("Tool saved"), "{}", a.error);
             assert_eq!(a.data.ext.catalog.last().unwrap().name, "Local formatter");

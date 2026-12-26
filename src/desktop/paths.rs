@@ -7,11 +7,35 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(windows)]
+fn single_link(path: &Path) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let file = fs::File::open(path).map_err(|_| "Path unavailable.")?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // The file handle stays open until the system finishes writing the metadata.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || info.nNumberOfLinks != 1
+    {
+        return Err("Linked files are unavailable.".into());
+    }
+    Ok(())
+}
 fn clean(path: &str) -> Result<&str> {
     let name = path
         .strip_prefix("./")
         .unwrap_or(path)
         .trim_end_matches('/');
+    #[cfg(windows)]
+    if name.contains(':')
+        || name
+            .split('/')
+            .any(|part| part != "." && part.ends_with([' ', '.']))
+    {
+        return Err("Use exact file names without drive prefixes or data streams.".into());
+    }
     if path.starts_with('/')
         || path.contains('\\')
         || path.chars().any(char::is_control)
@@ -135,6 +159,17 @@ impl Connection {
                 let info = fs::symlink_metadata(&current).map_err(|_| "Path unavailable.")?;
                 if !info.is_file() && !info.is_dir() {
                     return Err("Linked or special files are unavailable.".into());
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                    if info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        return Err("Linked files are unavailable.".into());
+                    }
+                    if info.is_file() {
+                        single_link(&current)?;
+                    }
                 }
                 #[cfg(unix)]
                 if info.is_file() && std::os::unix::fs::MetadataExt::nlink(&info) != 1 {
@@ -355,8 +390,12 @@ mod tests {
         {
             std::os::unix::fs::symlink(dir.join("a"), dir.join("b")).unwrap();
             assert!(c.read("b").is_err());
-            fs::hard_link(dir.join("a"), dir.join("c")).unwrap();
-            assert!(c.read("c").is_err());
+        }
+        fs::hard_link(dir.join("a"), dir.join("c")).unwrap();
+        assert!(c.read("c").is_err());
+        #[cfg(windows)]
+        for alias in ["a:stream", "a.", "a ", "C:folder"] {
+            assert!(clean(alias).is_err());
         }
         fs::remove_dir_all(dir).unwrap();
     }

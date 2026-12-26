@@ -128,7 +128,7 @@
             if (revoked) return;
             const version = ordinary && reply.status === 204 && reply.headers.get('X-Koala-Version');
             if (!reply.ok || (!version && !reply.redirected)) {
-              recover('Could not save. Check for changes on the Mac.');
+              recover('Could not save. Check for changes in Koala.');
               return;
             }
             if (ordinary) {

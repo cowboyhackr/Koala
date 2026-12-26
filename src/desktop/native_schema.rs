@@ -381,13 +381,18 @@ mod tests {
             folder: "/example".into(),
             ..Default::default()
         };
+        let echo = if cfg!(windows) {
+            r"C:\Tools\echo.exe"
+        } else {
+            "/bin/echo"
+        };
         let exec = |id: &str, key: &str, cmd: &str| Connection {
             id: id.into(),
             execution: Some(crate::execution::Execution {
                 files: key.into(),
                 commands: vec![crate::execution::Command {
                     id: cmd.into(),
-                    executable: "/bin/echo".into(),
+                    executable: echo.into(),
                     args: vec![],
                     timeout: 60,
                     outputs: vec![],
@@ -424,7 +429,7 @@ mod tests {
             params(1)["properties"]["commandId"]["enum"],
             json!(["check"])
         );
-        for token in ["secret-command", "blocked", "/bin/echo", "/example"] {
+        for token in ["secret-command", "blocked", echo, "/example"] {
             assert!(!body.to_string().contains(token));
         }
         let invalid = json!({"tool":"project_files","connection":"other","action":"list"});
