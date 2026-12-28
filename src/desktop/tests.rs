@@ -4441,16 +4441,16 @@ fn sidebar_respects_viewport_drag_offset_cancel_reset_and_keyboard(cx: &mut Test
     let (app, cx) = cx.add_window_view(Desktop::new);
     cx.run_until_parked();
     app.update_in(cx, |a, _, cx| {
-        assert_eq!(a.navigation_width(1180.), 300.);
-        assert_eq!(a.navigation_width(700.), 280.);
-        assert_eq!(a.navigation_width(601.), 241.);
+        assert_eq!(a.navigation_width(1180.), 252.);
+        assert_eq!(a.navigation_width(700.), 232.);
+        assert_eq!(a.navigation_width(601.), 232.);
         assert!(!a.sidebar_key("right", false, 600.));
-        a.start_sidebar(303., 1180., false);
+        a.start_sidebar(255., 1180., false);
         a.drag_sidebar(423., 1180.);
         assert_eq!(a.navigation_width(1180.), 420.);
         assert!(a.sidebar_key("escape", false, 1180.));
-        assert_eq!(a.navigation_width(1180.), 300.);
-        a.start_sidebar(297., 1180., false);
+        assert_eq!(a.navigation_width(1180.), 252.);
+        a.start_sidebar(249., 1180., false);
         a.drag_sidebar(700., 1180.);
         assert!(a.end_sidebar(false));
         assert_eq!(a.data.sidebar, 520.);
@@ -4461,8 +4461,8 @@ fn sidebar_respects_viewport_drag_offset_cancel_reset_and_keyboard(cx: &mut Test
         assert!(a.sidebar_key("end", false, 700.));
         assert_eq!(a.data.sidebar, 340.);
         a.start_sidebar(340., 700., true);
-        assert_eq!(a.navigation_width(700.), 280.);
-        assert_eq!(a.navigation_width(1180.), 300.);
+        assert_eq!(a.navigation_width(700.), 232.);
+        assert_eq!(a.navigation_width(1180.), 252.);
         cx.notify();
     });
     cx.run_until_parked();

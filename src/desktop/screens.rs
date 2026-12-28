@@ -46,6 +46,17 @@ impl Desktop {
             .text_size(px(if self.panel.mobile { 26. } else { 30. }))
             .line_height(px(if self.panel.mobile { 31.2 } else { 36. }))
     }
+    pub(super) fn model_providers(&self) -> Vec<(String, String)> {
+        let mut providers = vec![(String::new(), "Local models".to_owned())];
+        providers.extend(
+            self.data
+                .connections
+                .iter()
+                .filter(|c| c.local.is_some())
+                .map(|c| (c.id.clone(), c.name.clone())),
+        );
+        providers
+    }
     pub fn models_page(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let gutter = if self.panel.mobile { 20. } else { 24. };
         let stacked = width
@@ -57,14 +68,7 @@ impl Desktop {
                 87.
             }
             <= 470.;
-        let mut providers = vec![(String::new(), "Local models".to_owned())];
-        providers.extend(
-            self.data
-                .connections
-                .iter()
-                .filter(|c| c.local.is_some())
-                .map(|c| (c.id.clone(), c.name.clone())),
-        );
+        let mut providers = self.model_providers();
         let selected = &self.data.model_connection;
         if !providers.iter().any(|(id, _)| id == selected) {
             providers.push((selected.clone(), "Unavailable model connection".into()));

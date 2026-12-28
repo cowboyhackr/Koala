@@ -1,6 +1,14 @@
 use super::*;
 use panels::{Operation::*, *};
 use widgets::*;
+
+const THREAD_WIDTH: f32 = 700.;
+const ACTION_ICON: f32 = 18.;
+const ACTION_PADDING: f32 = 8.;
+
+fn action_height(mobile: bool) -> f32 {
+    if mobile { 40. } else { 32. }
+}
 #[cfg(all(target_os = "macos", not(test)))]
 #[derive(PartialEq)]
 struct SceneOwner {
@@ -344,108 +352,195 @@ impl Desktop {
         col().gap(px(14.)).flex_none().child(access).child(cmds)
     }
 
+    fn project_dot(&self, id: &str) -> Div {
+        // Stable across project renames and queue reordering.
+        let colors = if self.dark {
+            [0x9db899, 0x94aedd, 0xd4af79, 0xc19dbd, 0x7dbbb5]
+        } else {
+            [0x50774c, 0x4d689a, 0x926525, 0x895984, 0x357975]
+        };
+        let color = if id.is_empty() {
+            self.muted()
+        } else {
+            let index = id
+                .bytes()
+                .fold(0usize, |n, b| (n * 31 + b as usize) % colors.len());
+            rgb(colors[index])
+        };
+        div().flex_none().size(px(7.)).rounded_full().bg(color)
+    }
+
+    pub(super) fn chat_project_options(&self) -> Vec<(String, Cmd)> {
+        let query = self.get("chat_project_query").trim().to_lowercase();
+        let labels = self.data.project_labels();
+        let mut options = vec![("No project".to_owned(), NewUnscoped)];
+        options.extend(
+            self.data
+                .projects
+                .iter()
+                .filter(|p| p.id != REFLECTION)
+                .map(|p| (labels.label(p, true), New(p.id.clone()))),
+        );
+        options.retain(|(label, _)| label.to_lowercase().contains(&query));
+        options.push(("Create project".into(), Open(Modal::Project, String::new())));
+        options
+    }
+
+    fn chat_palette(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        let mut items = col()
+            .id("new-chat-options")
+            .track_scroll(&self.panel.chat_choices)
+            .overflow_y_scroll()
+            .max_h(px((height * 0.7 - 90.).clamp(48., 324.)));
+        let options = self.chat_project_options();
+        let selected = self.panel.chat_choice.min(options.len() - 1);
+        for (i, (label, cmd)) in options.into_iter().enumerate() {
+            let mut line = row()
+                .flex_none()
+                .h(px(38.))
+                .rounded(px(7.))
+                .when(i == selected, |d| {
+                    d.bg(if self.dark {
+                        rgb(0x343434)
+                    } else {
+                        rgb(0xe3e3e4)
+                    })
+                });
+            let mut button = self
+                .hit(label.clone(), cmd.clone(), cx)
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .gap(px(10.))
+                .px(px(11.))
+                .text_size(px(14.))
+                .aria_selected(i == selected);
+            button = match &cmd {
+                New(id) => button.child(
+                    div()
+                        .flex()
+                        .w(px(16.))
+                        .justify_center()
+                        .child(self.project_dot(id)),
+                ),
+                NewUnscoped => button.child(self.mark(Mark::Document, 16.)),
+                _ => button.child(self.mark(Mark::Plus, 16.)),
+            };
+            line = line
+                .group("project")
+                .child(button.child(div().flex_1().truncate().child(label.clone())));
+            if let New(id) = &cmd {
+                line = line.child(self.row_actions(true, id, &label, cx));
+            }
+            items = items.child(line);
+        }
+        row()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .items_start()
+            .justify_center()
+            .pt(px(height * 0.16))
+            .bg(rgba(0x00000065))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.dispatch(PickChatProject, cx)
+                }),
+            )
+            .child(
+                col()
+                    .w(px((width - 32.).clamp(180., 470.)))
+                    .rounded(px(14.))
+                    .shadow_md()
+                    .border_1()
+                    .border_color(self.line())
+                    .bg(if self.dark {
+                        rgb(0x202020)
+                    } else {
+                        self.surface()
+                    })
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        row()
+                            .h(px(50.))
+                            .px(px(17.))
+                            .gap(px(10.))
+                            .border_b_1()
+                            .border_color(self.line())
+                            .child(self.tinted_mark(Mark::Search, 17., self.muted()))
+                            .child(
+                                self.input(
+                                    "chat_project_query",
+                                    "Search projects",
+                                    "New chat in…",
+                                    32.,
+                                    cx,
+                                )
+                                .flex_1()
+                                .min_w_0(),
+                            )
+                            .child(self.label("Esc").text_size(px(12.))),
+                    )
+                    .child(col().p(px(6.)).child(items)),
+            )
+    }
+
+    fn queue_header(&self, settled: bool, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (title, open, cmd) = if settled {
+            ("Settled", self.panel.settled_open, ToggleSettled)
+        } else {
+            ("Active", !self.panel.active_collapsed, ToggleActive)
+        };
+        self.hit(title, cmd, cx)
+            .aria_expanded(open)
+            .h(px(32.))
+            .flex_none()
+            .w_full()
+            .rounded(px(6.))
+            .px(px(8.))
+            .gap(px(8.))
+            .text_color(self.muted())
+            .text_size(px(12.))
+            .child(title)
+            .child(space())
+            .child(count.to_string())
+            .child(self.tinted_mark(
+                if open { Mark::Down } else { Mark::Forward },
+                12.,
+                self.muted(),
+            ))
+    }
+
     fn sidebar(&self, w: f32, cx: &mut Context<Self>) -> Div {
         let unread = self.data.chats.iter().filter(|c| c.in_activity()).count();
-        let tab_height = if self.panel.mobile { 44. } else { 40. };
-        let mut tabs = row()
-            .id("area-tabs")
-            .when(!self.panel.behind_dialog, |d| {
-                d.role(Role::TabList).aria_label("Navigation")
-            })
-            .h(px(tab_height + 1.))
-            .gap(px(4.))
-            .flex_none()
-            .mb(px(12.))
-            .border_b_1()
-            .border_color(self.line());
-        for (tab, name) in [
-            (Tab::Chats, "Chats"),
-            (Tab::Agents, "Agents"),
-            (Tab::Code, "Code"),
-        ] {
-            tabs = tabs.child(
-                self.tab_button(name, Nav(tab), format!("#area-tab/{tab:?}"), cx)
-                    .when(!self.panel.behind_dialog, |d| {
-                        d.role(Role::Tab).aria_selected(tab == self.tab)
-                    })
-                    .flex_1()
-                    .justify_center()
-                    .h(px(tab_height))
-                    .text_size(px(16.))
-                    .text_color(self.muted())
-                    .when(tab == self.tab, |d| {
-                        d.text_color(self.ink())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .border_b_2()
-                            .border_color(rgb(0x339cff))
-                            .rounded_none()
-                    })
-                    .child(name),
-            );
-        }
+        let button_size = action_height(self.panel.mobile);
+        let mut shelf = col().flex_none().max_h(relative(0.42));
         let mut nav = col()
             .w(px(w))
             .h_full()
             .flex_none()
-            .pt(px(24.))
-            .px(px(12.))
-            .pb(px(if self.panel.mobile { 18. } else { 12. }))
+            .pt(px(10.))
+            .px(px(8.))
+            .pb(px(if self.panel.mobile { 18. } else { 8. }))
             .border_r_1()
-            .border_color(self.line())
-            .bg(self.side())
-            .child(
-                row()
-                    .px(px(8.))
-                    .mb(px(24.))
-                    .h(px(40.))
-                    .gap(px(10.))
-                    .flex_none()
-                    .child(self.brand_icon(34.))
-                    .child(bold(self.data.brand.clone()).text_size(px(20.)).truncate())
-                    .child(space())
-                    .child(
-                        self.hit(
-                            if unread == 0 {
-                                "Activity".to_string()
-                            } else {
-                                format!("Activity, {unread} unread chats")
-                            },
-                            Go(View::Activity),
-                            cx,
-                        )
-                        .relative()
-                        .when(unread > 0, |d| {
-                            d.child(
-                                row()
-                                    .absolute()
-                                    .top(px(1.))
-                                    .right_0()
-                                    .size(px(14.))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(self.surface())
-                                    .bg(self.ink())
-                                    .text_color(self.surface())
-                                    .justify_center()
-                                    .text_size(px(11.))
-                                    .child("+"),
-                            )
-                        })
-                        .mr(px(18.))
-                        .size(px(40.))
-                        .justify_center()
-                        .child(icon(if self.dark { "bell-light" } else { "bell" }, 20.)),
-                    ),
-            )
-            .child(tabs);
+            .border_color(if self.dark {
+                rgb(0x222222)
+            } else {
+                self.line()
+            })
+            .bg(self.side());
         let mut list = col()
             .id("nav-list")
             .when(!self.panel.behind_dialog, |d| {
-                d.role(Role::Navigation).aria_label(match self.tab {
-                    Tab::Agents => "Agents",
-                    Tab::Code => "Code projects",
-                    Tab::Chats => "Chat projects",
-                })
+                d.role(Role::Navigation)
+                    .aria_label(if self.tab == Tab::Agents {
+                        "Agents"
+                    } else {
+                        "Projects and chats"
+                    })
             })
             .track_scroll(&self.panel.nav_scroll)
             .on_scroll(cx.listener(|app, _, _, cx| {
@@ -475,9 +570,15 @@ impl Desktop {
             }))
             .overflow_y_scroll()
             .flex_1()
-            .pt(px(18.))
+            .pt(px(4.))
             .gap(px(if self.tab == Tab::Agents { 4. } else { 0. }));
+        let focus_key = format!("#area-tab/{:?}", self.tab);
         if self.tab == Tab::Agents {
+            nav = nav.child(
+                self.tab_button("Back to chats", Nav(Tab::Chats), focus_key, cx)
+                    .h(px(button_size))
+                    .child("‹  Back to chats"),
+            );
             nav = nav
                 .child(self.button("Evals", Go(View::Evals), cx).h(px(44.)))
                 .child(self.button("Contexts", Go(View::Contexts), cx).h(px(44.)))
@@ -570,190 +671,211 @@ impl Desktop {
                 list = list.child(self.nav_children(true, &a.id, &a.settings.name, cx));
             }
         } else {
-            if self.tab == Tab::Code {
-                nav = nav.child(
-                    row()
-                        .h(px(44.))
-                        .pl(px(8.))
-                        .child(bold("Projects"))
-                        .child(space())
-                        .child(
-                            self.hit("New code project", Open(Modal::Project, String::new()), cx)
-                                .size(px(40.))
-                                .justify_center()
-                                .child("＋"),
-                        ),
-                );
-            } else {
-                nav = nav.child(
-                    row()
-                        .id("sidebar-create")
-                        .when(!self.panel.behind_dialog, |d| {
-                            d.role(Role::Group).aria_label("Create")
-                        })
-                        .h(px(44.))
-                        .gap(px(6.))
-                        .flex_none()
-                        .child(
-                            self.hit("New chat", New(self.data.project.clone()), cx)
-                                .tooltip(screens::tip(
-                                    if cfg!(target_os = "macos") {
-                                        "New chat (⌘ K)"
-                                    } else {
-                                        "New chat (Ctrl K)"
-                                    }
-                                    .into(),
-                                ))
-                                .h_full()
-                                .flex_1()
-                                .justify_center()
-                                .border_1()
-                                .border_color(self.accent())
-                                .bg(self.accent())
-                                .hover(|s| s.bg(rgb(if self.dark { 0xdedede } else { 0x333539 })))
-                                .child(icon(
-                                    if self.dark {
-                                        "chat-add"
-                                    } else {
-                                        "chat-add-light"
-                                    },
-                                    20.,
-                                )),
-                        )
-                        .child(
-                            self.hit("New project", Open(Modal::Project, String::new()), cx)
-                                .h_full()
-                                .flex_1()
-                                .justify_center()
-                                .bg(self.control())
-                                .border_1()
-                                .border_color(self.control_line())
-                                .child(icon(
-                                    if self.dark {
-                                        "project-add-light"
-                                    } else {
-                                        "project-add"
-                                    },
-                                    20.,
-                                )),
-                        ),
-                );
-            }
+            let button_size: f32 = if self.panel.mobile { 36. } else { 28. };
+            let query = self.get("queue_search").trim().to_lowercase();
+            let filtered = self
+                .panel
+                .queue_project
+                .as_ref()
+                .filter(|id| id.is_empty() || self.data.projects.iter().any(|p| p.id == **id));
+            let ink = self.muted();
+            let filtering = filtered.is_some() || self.panel.queue_filter_open;
+            nav = nav.child(
+                row()
+                    .flex_none()
+                    .mb(px(6.))
+                    .gap(px(4.))
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(button_size.max(32.)))
+                            .rounded(px(8.))
+                            .pl(px(10.))
+                            .pr(px(2.))
+                            .gap(px(7.))
+                            .bg(rgb(if self.dark { 0x2c2c2c } else { 0xeaeaec }))
+                            .child(self.tinted_mark(Mark::Search, 15., ink))
+                            .child(
+                                self.input("queue_search", "Search chats", "Search chats", 32., cx)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .when(!query.is_empty(), |d| {
+                                d.child(
+                                    self.hit("Clear search", ClearQueueSearch, cx)
+                                        .size(px(20.))
+                                        .justify_center()
+                                        .child(self.tinted_mark(Mark::Close, 14., ink)),
+                                )
+                            })
+                            .child(
+                                self.hit("Filter projects", ToggleQueueFilter, cx)
+                                    .size(px(button_size))
+                                    .justify_center()
+                                    .rounded(px(6.))
+                                    .aria_expanded(self.panel.queue_filter_open)
+                                    .when(filtering, |d| d.bg(self.control()))
+                                    .tooltip(screens::tip("Filter projects".into()))
+                                    .child(self.tinted_mark(
+                                        Mark::Filter,
+                                        16.,
+                                        if filtering { self.ink() } else { ink },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        self.tab_button("New chat", PickChatProject, focus_key, cx)
+                            .size(px(button_size.max(32.)))
+                            .flex_none()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .tooltip(screens::tip("New chat".into()))
+                            .child(self.mark(Mark::Compose, 18.)),
+                    ),
+            );
             self.panel.in_nav_list.set(true);
-            let mut any = false;
             let labels = self.data.project_labels();
-            for p in self
-                .data
-                .projects
-                .iter()
-                .filter(|p| p.code == (self.tab == Tab::Code))
-            {
-                let label = labels.label(p, false);
-                any = true;
-                list = list.child(
-                    self.drop_row(row(), &p.id, None, cx)
-                        .flex_none()
-                        .h(px(if self.panel.mobile { 44. } else { 36. }))
-                        .mt(px(1.))
-                        .mx(px(1.))
-                        .pr(px(2.))
-                        .mb(px(if p.folded { 1. } else { 0. }))
-                        .group("project")
-                        .child(
-                            self.hit(label.clone(), Fold(p.id.clone()), cx)
-                                .tooltip(screens::tip(label.clone()))
-                                .on_drag(
-                                    MoveRow {
-                                        project: true,
-                                        id: p.id.clone(),
-                                        title: label.clone(),
-                                    },
-                                    |info, _, _, cx| cx.new(|_| info.clone()),
-                                )
-                                .h_full()
-                                .gap(px(7.))
-                                .pl(px(8.))
-                                .pr(px(2.))
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .aria_expanded(!p.folded)
-                                .child(if p.folded {
-                                    self.mark(Mark::Folded, 13.)
-                                } else {
-                                    self.symbol("chevron", 13.)
-                                })
-                                .child(self.symbol("folder-muted", 16.))
-                                .child(bold(label.clone()).min_w_0().truncate()),
-                        )
-                        .child(
-                            self.hit("New chat in project", New(p.id.clone()), cx)
-                                .aria_label(format!("New chat in {}", label))
-                                .tooltip(screens::tip(format!("New chat in {label}")))
-                                .when(
-                                    !self.menu
-                                        && !self.panel.show_actions()
-                                        && self.editor.key != format!("#row-menu/project/{}", p.id)
-                                        && self.panel.dropdown != format!("project/{}", p.id)
-                                        && !self.keyboard_action.borrow().as_ref().is_some_and(
-                                            |cmd| matches!(cmd,New(id)|Fold(id) if id==&p.id),
-                                        ),
-                                    |d| d.invisible().group_hover("project", |s| s.visible()),
-                                )
-                                .w(px(if self.panel.mobile { 44. } else { 30. }))
-                                .h(px(if self.panel.mobile { 44. } else { 32. }))
-                                .flex_none()
-                                .justify_center()
-                                .child(self.mark(Mark::Plus, 16.)),
-                        )
-                        .child(self.row_actions(true, &p.id, &label, cx)),
-                );
-                if !p.folded {
-                    list = list.child(self.nav_children(false, &p.id, &label, cx));
+            if self.panel.queue_filter_open {
+                let mut picker = col()
+                    .flex_none()
+                    .p(px(5.))
+                    .rounded(px(8.))
+                    .bg(self.control());
+                for (id, name) in [
+                    (None, "All projects".to_string()),
+                    (Some(String::new()), "No project".to_string()),
+                ]
+                .into_iter()
+                .chain(
+                    self.data
+                        .projects
+                        .iter()
+                        .filter(|p| p.id != REFLECTION)
+                        .map(|p| (Some(p.id.clone()), labels.label(p, true))),
+                ) {
+                    let current = filtered == id.as_ref();
+                    picker = picker.child(
+                        self.hit(name.clone(), FilterQueue(id), cx)
+                            .h(px(32.))
+                            .px(px(8.))
+                            .gap(px(6.))
+                            .text_size(px(13.))
+                            .child(div().flex_1().truncate().child(name))
+                            .when(current, |d| d.child(self.mark(Mark::Check, 14.))),
+                    );
                 }
+                list = list.child(picker);
             }
-            if self.tab == Tab::Chats {
-                for c in self
-                    .data
-                    .chats
-                    .iter()
-                    .filter(|c| c.project.is_empty() && c.agent.is_empty() && !c.archived)
-                {
-                    any = true;
+            let (mut settled, mut active): (Vec<_>, Vec<_>) = self
+                .data
+                .chats
+                .iter()
+                .filter(|c| {
+                    c.agent.is_empty()
+                        && c.project != REFLECTION
+                        && filtered.is_none_or(|id| *id == c.project)
+                        && (query.is_empty()
+                            || c.title.to_lowercase().contains(&query)
+                            || self.data.projects.iter().any(|p| {
+                                p.id == c.project && p.name.to_lowercase().contains(&query)
+                            }))
+                })
+                .partition(|c| c.archived);
+            list = list.child(self.queue_header(false, active.len(), cx));
+            if !self.panel.active_collapsed {
+                if active.is_empty() {
+                    list = list.child(
+                        self.label("No active chats")
+                            .px(px(8.))
+                            .py(px(6.))
+                            .text_size(px(12.)),
+                    );
+                }
+                active.sort_by_key(|c| std::cmp::Reverse(c.updated));
+                for c in active {
                     list = list.child(self.chat_row(c, &c.title, cx));
                 }
             }
-            if !any {
-                list = list.child(
-                    self.label("No projects")
-                        .px(px(10.))
-                        .py(px(6.))
-                        .line_height(px(18.))
-                        .text_size(px(12.)),
-                );
+            self.panel.in_nav_list.set(false);
+            shelf = shelf.child(self.queue_header(true, settled.len(), cx));
+            if self.panel.settled_open {
+                let mut items = col()
+                    .id("settled-chats")
+                    .track_scroll(&self.panel.settled_scroll)
+                    .overflow_y_scroll()
+                    .min_h_0();
+                if settled.is_empty() {
+                    items = items.child(
+                        self.label("No settled chats")
+                            .px(px(8.))
+                            .py(px(6.))
+                            .text_size(px(12.)),
+                    );
+                }
+                settled.sort_by_key(|c| std::cmp::Reverse(c.updated));
+                for c in settled {
+                    items = items.child(self.chat_row(c, &c.title, cx));
+                }
+                shelf = shelf.child(items);
             }
         }
         self.panel.in_nav_list.set(false);
-        nav.child(list).child(
-            self.hit("Settings", Go(View::Settings), cx)
-                .gap(px(10.))
-                .pl(px(11.))
-                .mt(px(12.))
-                .h(px(44.))
+        nav.child(list).child(shelf).child(
+            row()
+                .mt(px(8.))
+                .gap(px(4.))
                 .flex_none()
-                .when(
-                    matches!(self.view, View::Settings | View::Network | View::Model),
-                    |d| d.bg(self.hover()),
+                .child(
+                    self.hit("Settings", Go(View::Settings), cx)
+                        .tooltip(screens::tip("Settings".into()))
+                        .size(px(button_size))
+                        .justify_center()
+                        .child(icon(
+                            if self.dark {
+                                "settings-light"
+                            } else {
+                                "settings"
+                            },
+                            ACTION_ICON,
+                        )),
                 )
-                .child(icon(
-                    if self.dark {
-                        "settings-light"
-                    } else {
-                        "settings"
-                    },
-                    18.,
-                ))
-                .child("Settings"),
+                .child(
+                    self.hit(
+                        if unread == 0 {
+                            "Activity".to_string()
+                        } else {
+                            format!("Activity, {unread} unread chats")
+                        },
+                        Go(View::Activity),
+                        cx,
+                    )
+                    .relative()
+                    .when(unread > 0, |d| {
+                        d.child(
+                            row()
+                                .absolute()
+                                .top(px(1.))
+                                .right_0()
+                                .size(px(14.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(self.surface())
+                                .bg(self.ink())
+                                .text_color(self.surface())
+                                .justify_center()
+                                .text_size(px(11.))
+                                .child("+"),
+                        )
+                    })
+                    .tooltip(screens::tip("Activity".into()))
+                    .size(px(button_size))
+                    .justify_center()
+                    .child(icon(
+                        if self.dark { "bell-light" } else { "bell" },
+                        ACTION_ICON,
+                    )),
+                ),
         )
     }
     pub(super) fn nav_entries(&self, runs: bool, owner: &str) -> Vec<&Chat> {
@@ -825,7 +947,7 @@ impl Desktop {
         list
     }
     fn chat_row(&self, c: &Chat, name: &str, cx: &mut Context<Self>) -> Div {
-        let r = if c.agent.is_empty() {
+        let r = if c.agent.is_empty() && !c.archived {
             self.drop_row(row(), &c.project, Some(c.id.clone()), cx)
         } else {
             row()
@@ -847,31 +969,115 @@ impl Desktop {
             );
         let run = !c.agent.is_empty();
         let date = c.date_label();
-        let overlay = run && !self.panel.show_actions() && !self.menu;
-        let hint = if run {
-            "Rename or archive run"
-        } else {
-            "Move, archive, or delete chat"
+        let overlay = !self.panel.show_actions() && !self.menu;
+        let busy = self.jobs.contains_key(&c.id);
+        let show_actions = !overlay
+            || self.keyboard_action.borrow().as_ref().is_some_and(
+                |cmd| matches!(cmd,Open(Modal::Chat,id)|Archive(id)|Select(id) if id==&c.id),
+            );
+        let elapsed = crate::store::now().saturating_sub(c.updated);
+        let age = match elapsed {
+            _ if c.updated <= 0 => String::new(),
+            ..60 => "now".to_string(),
+            60..3600 => format!("{}m", elapsed / 60),
+            3600..86400 => format!("{}h", elapsed / 3600),
+            _ => format!("{}d", elapsed / 86400),
         };
-        r.group("chat")
-            .relative()
-            .flex_none()
-            .rounded(px(7.))
-            .when(!active, |d| d.hover(|s| s.bg(self.hover())))
-            .when(active && !c.agent.is_empty(), |d| d.bg(self.hover()))
-            .when(active && c.agent.is_empty(), |d| {
-                d.bg(rgb(if self.dark { 0x353535 } else { 0xe7e8ea }))
-                    .border_l(px(3.))
-                    .border_color(rgb(0x339cff))
+        let project = self.data.projects.iter().find(|p| p.id == c.project);
+        let project_name = project.map_or("No project", |p| p.name.as_str());
+        let status = if busy {
+            "Working"
+        } else if !c.error.is_empty() {
+            "Failed"
+        } else if !c.draft.is_empty() {
+            "Draft"
+        } else if c.unread {
+            "Done"
+        } else {
+            ""
+        };
+        let ink = if self.dark {
+            rgb(0xb4b4b4)
+        } else {
+            self.muted()
+        };
+        let selected = if self.dark {
+            rgb(0x303030)
+        } else {
+            rgb(0xe7e8ea)
+        };
+        let hovered = if self.dark {
+            rgb(0x2c2c2c)
+        } else {
+            self.hover()
+        };
+        let action_size = if self.panel.mobile { 36. } else { 26. };
+        let lines = col()
+            .gap(px(3.))
+            .flex_1()
+            .min_w_0()
+            .when(!run, |d| {
+                d.child(
+                    row()
+                        .h(px(17.))
+                        .text_color(ink)
+                        .text_size(px(12.))
+                        .gap(px(6.))
+                        .child(self.project_dot(project.map_or("", |p| p.id.as_str())))
+                        .child(div().flex_1().truncate().child(project_name.to_owned()))
+                        .when(!show_actions, |d| {
+                            d.child(
+                                div()
+                                    .min_w(px(52.))
+                                    .text_right()
+                                    .group_hover("chat", |s| s.invisible())
+                                    .flex()
+                                    .justify_end()
+                                    .when(!c.archived && status == "Done", |d| {
+                                        d.child(self.tinted_mark(Mark::Check, 15., ink))
+                                    })
+                                    .when(c.archived || status != "Done", |d| {
+                                        d.child(if c.archived {
+                                            "Reopen".to_owned()
+                                        } else if status.is_empty() {
+                                            age.clone()
+                                        } else {
+                                            status.to_owned()
+                                        })
+                                    }),
+                            )
+                        }),
+                )
             })
             .child(
-                self.hit(name, Select(c.id.clone()), cx)
-                    .aria_description(date.clone())
-                    .tooltip(screens::tip(format!("{date} — {name}")))
+                div()
+                    .truncate()
+                    .line_height(px(19.))
+                    .text_size(px(14.))
+                    .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                    .child(name.to_owned()),
+            );
+        let title = if c.archived {
+            format!("Unsettle {name}")
+        } else {
+            name.to_string()
+        };
+        r.group("chat")
+            .w_full()
+            .mb(px(2.))
+            .relative()
+            .flex_none()
+            .rounded(px(6.))
+            .when(!active, |d| d.hover(|s| s.bg(hovered)))
+            .when(active, |d| d.bg(selected))
+            .child(
+                self.hit(title.clone(), Select(c.id.clone()), cx)
+                    .aria_description(format!("{project_name} · {date} {status}"))
+                    .tooltip(screens::tip(format!("{project_name} · {title} · {date}")))
                     .when(active && !self.panel.behind_dialog, |d| {
                         d.aria_selected(true)
                     })
-                    .when(c.agent.is_empty(), |d| {
+                    .when(!run && !c.archived, |d| {
                         d.on_drag(
                             MoveRow {
                                 project: false,
@@ -883,71 +1089,77 @@ impl Desktop {
                     })
                     .flex_1()
                     .min_w_0()
-                    .pl(px(if active && c.agent.is_empty() {
-                        7.
-                    } else {
-                        10.
-                    }))
-                    .pr(px(if overlay {
-                        8.
-                    } else if self.panel.mobile {
-                        2.
-                    } else {
-                        6.
-                    }))
+                    .rounded(px(6.))
+                    .px(px(10.))
                     .py(px(9.))
-                    .text_size(px(13.))
-                    .child(
-                        col()
-                            .w_full()
-                            .child(
-                                self.label(date)
-                                    .line_height(px(17.))
-                                    .text_size(px(12.))
-                                    .truncate(),
-                            )
-                            .child(
-                                div()
-                                    .line_height(px(19.))
-                                    .line_clamp(2)
-                                    .when(active, |d| {
-                                        d.font_weight(if run {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight(550.)
-                                        })
-                                    })
-                                    .child(name.to_owned()),
-                            ),
-                    ),
+                    .hover(|s| s.bg(if active { selected } else { hovered }))
+                    .child(lines),
             )
             .child(
-                self.hit("Chat actions", Open(Modal::Chat, c.id.clone()), cx)
-                    .aria_label(if run {
-                        format!("Run actions: {name}")
-                    } else {
-                        format!("Chat actions: {name}")
-                    })
-                    .tooltip(move |_, cx| cx.new(|_| screens::InfoTip(hint.into())).into())
-                    .when(overlay, |d| d.absolute().right(px(0.)).bg(self.hover()))
-                    .w(px(if self.panel.mobile { 44. } else { 28. }))
+                row()
                     .flex_none()
-                    .h(px(if self.panel.mobile { 44. } else { 30. }))
-                    .when(
-                        !self.menu
-                            && !self.panel.show_actions()
-                            && !self.keyboard_action.borrow().as_ref().is_some_and(
-                                |cmd| matches!(cmd,Open(Modal::Chat,id)|Select(id) if id==&c.id),
-                            ),
-                        |d| d.invisible().group_hover("chat", |s| s.visible()),
-                    )
-                    .justify_center()
-                    .child("···"),
+                    .when(overlay, |d| {
+                        d.absolute()
+                            .top(px(4.))
+                            .right(px(4.))
+                            .rounded(px(6.))
+                            .bg(if active { selected } else { hovered })
+                    })
+                    .when(!show_actions, |d| {
+                        d.invisible().group_hover("chat", |s| s.visible())
+                    })
+                    .when(c.archived, |d| {
+                        d.child(
+                            self.tab_button(
+                                "Unsettle",
+                                Select(c.id.clone()),
+                                format!("#unsettle/{}", c.id),
+                                cx,
+                            )
+                            .aria_label(format!("Unsettle {name}"))
+                            .tooltip(screens::tip("Unsettle".into()))
+                            .size(px(action_size))
+                            .justify_center()
+                            .child(self.tinted_mark(
+                                Mark::Undo,
+                                16.,
+                                ink,
+                            )),
+                        )
+                    })
+                    .when(!c.archived && !run && !busy, |d| {
+                        d.child(
+                            self.hit("Settle", Archive(c.id.clone()), cx)
+                                .aria_label(format!("Settle {name}"))
+                                .tooltip(screens::tip("Settle".into()))
+                                .size(px(action_size))
+                                .justify_center()
+                                .child(
+                                    row()
+                                        .size(px(15.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(ink)
+                                        .justify_center()
+                                        .child(self.tinted_mark(Mark::Check, 12., ink)),
+                                ),
+                        )
+                    })
+                    .when(!c.archived, |d| {
+                        d.child(
+                            self.hit("Chat actions", Open(Modal::Chat, c.id.clone()), cx)
+                                .aria_label(format!("Chat actions: {name}"))
+                                .tooltip(screens::tip("Chat actions".into()))
+                                .size(px(action_size))
+                                .justify_center()
+                                .child("···"),
+                        )
+                    }),
             )
     }
     fn header(&self, width: f32, mobile: bool, cx: &mut Context<Self>) -> Div {
-        let inset = if mobile { 12. } else { 30. };
-        let small = width - 2. * inset <= 680.;
+        let inset = if mobile { 12. } else { 18. };
+        let small = width - 2. * inset <= 460.;
         let current = self.data.chat();
         let project = self.data.project();
         let reflection = self.data.reflection.as_ref().filter(|_| {
@@ -1035,16 +1247,7 @@ impl Desktop {
                     .child(close);
             }
         } else {
-            let mut title = col().overflow_hidden();
-            if let Some(c) = current {
-                title = title.child(
-                    self.label(c.date_label())
-                        .text_size(px(12.))
-                        .line_height(px(16.8))
-                        .truncate(),
-                );
-            }
-            title = title.child(
+            let title = col().overflow_hidden().child(
                 div()
                     .text_size(px(if mobile { 13. } else { 14. }))
                     .line_height(px(if mobile { 16. } else { 17. }))
@@ -1057,11 +1260,7 @@ impl Desktop {
                         }
                     })),
             );
-            let mut head = if small {
-                col().gap(px(1.))
-            } else {
-                row().gap(px(9.))
-            };
+            let mut head = row().min_w_0().gap(px(7.));
             if let Some(p) = project {
                 let label = self.data.project_labels().label(p, true);
                 head = head.child(
@@ -1072,12 +1271,10 @@ impl Desktop {
                         .text_color(self.muted())
                         .line_height(px(16.))
                         .when(small, |d| d.py(px(2.)))
-                        .max_w(px(190.))
+                        .max_w(px((width * 0.23).min(190.)))
                         .child(div().truncate().child(p.name.clone())),
                 );
-                if !small {
-                    head = head.child(div().w(px(1.)).h(px(34.)).bg(self.line()));
-                }
+                head = head.child(self.label("/").text_size(px(13.)));
             }
             left = if let Some(c) = current {
                 left.child(
@@ -1107,15 +1304,11 @@ impl Desktop {
                     View::Workspace | View::Page | View::Files
                 ))
             })
-            .h(px(28.))
-            .px(px(4.))
-            .text_size(px(13.))
-            .text_color(self.muted())
-            .when(help, |d| {
-                d.font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(if self.dark { 0xeac67d } else { 0x755209 }))
-            })
-            .child(workspace_label);
+            .size(px(action_height(mobile)))
+            .justify_center()
+            .tooltip(screens::tip(workspace_label.into()))
+            .when(help, |d| d.bg(self.hover()))
+            .child(self.symbol("menu", ACTION_ICON));
         let workspace = row()
             .gap(px(12.))
             .when(
@@ -1134,33 +1327,30 @@ impl Desktop {
                 },
             )
             .child(workspace);
-        let connected = self.model_online();
-        let model = self
-            .hit("Model settings", Go(View::Model), cx)
-            .aria_label(format!("Model settings, {}", self.health.label(&self.data)))
-            .max_w(px(if small {
-                ((width - 2. * inset) * 0.32).min(200.)
-            } else {
-                (width - 2. * inset) * 0.4
-            }))
-            .bg(self.control())
-            .h(px(40.))
-            .border_1()
-            .border_color(self.line())
-            .px(px(if mobile { 8. } else { 12. }))
-            .gap(px(if mobile { 6. } else { 8. }))
-            .text_size(px(if mobile { 11. } else { 12. }))
-            .child(div().flex_none().size(px(7.)).rounded_full().bg(rgb(
-                match (connected, self.dark) {
-                    (true, false) => 0x18753b,
-                    (true, true) => 0x40c977,
-                    (false, false) => 0xad7813,
-                    (false, true) => 0xecc36c,
-                },
-            )))
-            .child(div().truncate().child(self.health.label(&self.data)))
-            .child(self.symbol("chevron-muted", 14.));
-        let mut top = row().gap(px(if small { 10. } else { 16. })).child(left);
+        let details = row().when(
+            matches!(self.view, View::Chat | View::Activity)
+                || (matches!(self.view, View::Files | View::Workspace | View::Page)
+                    && !self.showing_agents()),
+            |d| {
+                let open = self.panel.inspector_open;
+                let label = if open {
+                    "Hide inspector"
+                } else {
+                    "Show inspector"
+                };
+                let color = if open { self.ink() } else { self.muted() };
+                d.child(
+                    self.tab_button(label, ToggleInspector, "#inspector".into(), cx)
+                        .tooltip(screens::tip(label.into()))
+                        .aria_expanded(open)
+                        .size(px(action_height(mobile)))
+                        .justify_center()
+                        .when(open, |d| d.bg(self.hover()))
+                        .child(self.tinted_mark(Mark::Details, ACTION_ICON, color)),
+                )
+            },
+        );
+        let top = row().gap(px(6.)).child(left);
         let show_workspace = matches!(
             self.view,
             View::Chat
@@ -1172,36 +1362,159 @@ impl Desktop {
                 | View::Evals
                 | View::Activity
         );
-        let mut head = col()
-            .bg(self.surface())
+        col()
+            .bg(self.bg())
             .justify_center()
             .flex_none()
-            .when(small && show_workspace, |d| d.py(px(6.)))
-            .min_h(px(if small && show_workspace {
-                83.
-            } else if mobile {
-                64.
-            } else {
-                72.
-            }))
-            .gap(px(2.))
+            .min_h(px(if mobile { 52. } else { 50. }))
             .px(px(inset))
-            .border_b_1()
-            .border_color(self.line());
-        if small && reflection.is_some() {
-            head =
-                head.child(top.child(col().items_end().gap(px(6.)).child(model).child(workspace)));
-        } else if small && show_workspace {
-            head = head
-                .child(top.child(model))
-                .child(row().justify_end().child(workspace));
+            .child(
+                top.when(show_workspace, |d| d.child(workspace))
+                    .child(details),
+            )
+    }
+
+    fn provider_bar(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.panel.provider_menu;
+        let providers = self.model_providers();
+        let selected = &self.data.model_connection;
+        let name = providers
+            .iter()
+            .find(|(id, _)| id == selected)
+            .map_or("Unavailable", |(_, name)| name.as_str());
+        let label = if self.server_check {
+            "Connecting…"
         } else {
-            if show_workspace {
-                top = top.child(workspace);
-            }
-            head = head.child(top.child(model));
+            name
+        };
+        let status = self.health.label(&self.data);
+        let ink = if self.dark { rgb(0xe3e4e5) } else { self.ink() };
+        let bar = row()
+            .relative()
+            .flex_none()
+            .h(px(36.))
+            .mb(px(3.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                self.tab_button(
+                    "Model connection",
+                    ToggleProviderMenu,
+                    "#composer/provider".into(),
+                    cx,
+                )
+                .aria_label(format!("Model connection, {label}, {status}"))
+                .tooltip(screens::tip(status))
+                .aria_expanded(open)
+                .h(px(28.))
+                .max_w_full()
+                .px(px(8.))
+                .gap(px(6.))
+                .rounded_full()
+                .text_size(px(13.))
+                .text_color(ink)
+                .when(open, |d| d.bg(self.hover()))
+                .child(self.tinted_mark(Mark::Laptop, 16., ink))
+                .child(div().min_w_0().truncate().child(label.to_owned()))
+                .child(self.tinted_mark(Mark::Down, 14., ink)),
+            );
+        if !open {
+            return bar;
         }
-        head
+        let query = self.get("provider_search").trim().to_lowercase();
+        let mut rows = col()
+            .id("provider-options")
+            .max_h(px(146.))
+            .overflow_y_scroll();
+        let mut any = false;
+        for (id, name) in providers {
+            if !name.to_lowercase().contains(&query) {
+                continue;
+            }
+            any = true;
+            let current = &id == selected;
+            let disabled = self.model_selector_disabled("provider");
+            rows = rows.child(
+                self.hit(name.clone(), Choose("provider".into(), id), cx)
+                    .h(px(30.))
+                    .flex_none()
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .text_size(px(13.))
+                    .rounded(px(9.))
+                    .when(current, |d| {
+                        d.bg(if self.dark {
+                            rgb(0x363738)
+                        } else {
+                            self.hover()
+                        })
+                    })
+                    .when(disabled, |d| d.opacity(0.6))
+                    .child(self.tinted_mark(Mark::Laptop, 16., ink))
+                    .child(div().min_w_0().flex_1().truncate().child(name))
+                    .when(current, |d| {
+                        d.child(self.tinted_mark(Mark::Check, 14., ink))
+                    }),
+            );
+        }
+        if !any {
+            rows = rows.child(
+                self.label("No matching connections")
+                    .px(px(8.))
+                    .py(px(6.))
+                    .text_size(px(12.)),
+            );
+        }
+        bar.child(
+            col()
+                .absolute()
+                .bottom_full()
+                .left(px(6.))
+                .w(px(260.))
+                .max_w_full()
+                .occlude()
+                .p(px(6.))
+                .rounded(px(15.))
+                .bg(if self.dark {
+                    rgb(0x272829)
+                } else {
+                    self.surface()
+                })
+                .border_1()
+                .border_color(self.line())
+                .shadow_md()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .mb(px(4.))
+                        .border_b_1()
+                        .border_color(self.line())
+                        .child(self.tinted_mark(Mark::Search, 14., self.muted()))
+                        .child(
+                            self.input(
+                                "provider_search",
+                                "Find a model connection",
+                                "Search connections",
+                                32.,
+                                cx,
+                            )
+                            .flex_1()
+                            .min_w_0(),
+                        ),
+                )
+                .child(rows)
+                .child(
+                    self.hit("Manage connections", Go(View::Model), cx)
+                        .h(px(31.))
+                        .mt(px(4.))
+                        .px(px(8.))
+                        .gap(px(6.))
+                        .text_size(px(13.))
+                        .child(self.symbol("settings", 16.))
+                        .child("Manage connections"),
+                ),
+        )
     }
     fn tool_history_row(
         &self,
@@ -1549,19 +1862,19 @@ impl Desktop {
             if seen.is_empty() {
                 list = list.child(
                     self.label("None yet")
-                        .text_size(px(13.))
-                        .line_height(px(20.8)),
+                        .text_size(px(12.))
+                        .line_height(px(16.)),
                 );
             }
             panel = panel.child(
                 col()
                     .flex_none()
-                    .gap(px(if stacked { 6. } else { 12. }))
-                    .mb(px(16.))
-                    .pb(px(18.))
+                    .gap(px(3.))
+                    .mb(px(10.))
+                    .pb(px(10.))
                     .border_b_1()
                     .border_color(self.line())
-                    .child(bold(title).text_size(px(14.)).line_height(px(17.)))
+                    .child(bold(title).text_size(px(12.)).line_height(px(17.)))
                     .child(list),
             );
         }
@@ -1580,14 +1893,16 @@ impl Desktop {
             panel = panel.child(
                 self.check(&format!("option{i}"), title, self.composer_options()[i], cx)
                     .flex_none()
-                    .mb(px(if i == 3 { 0. } else { 6. })),
+                    .min_h(px(26.))
+                    .text_size(px(12.))
+                    .mb(px(if i == 3 { 0. } else { 2. })),
             );
         }
         if stacked {
             col()
                 .h(px(
                     if matches!(self.view, View::Chat | View::Activity) || !self.panel.narrow {
-                        220.
+                        130.
                     } else {
                         100.
                     },
@@ -1608,8 +1923,8 @@ impl Desktop {
                 )
         } else {
             col()
-                .w(px(220.))
-                .when(!run, |d| d.h_full().pr(px(20.)).py(px(20.)))
+                .w(px(192.))
+                .when(!run, |d| d.h_full().pr(px(12.)).py(px(12.)))
                 .when(run, |d| d.max_h(px(486.)))
                 .flex_none()
                 .child(
@@ -1655,7 +1970,7 @@ impl Desktop {
                     .text_size(px(13.))
                     .font_weight(FontWeight::MEDIUM),
                 )
-                .child(disabled("Archive run"));
+                .child(disabled("Settle run"));
         } else {
             actions = actions
                 .child(
@@ -1667,7 +1982,7 @@ impl Desktop {
                 )
                 .child(disabled("Pause"))
                 .child(
-                    self.button("Archive run", Archive(c.id.clone()), cx)
+                    self.button("Settle run", Archive(c.id.clone()), cx)
                         .h(px(44.))
                         .px(px(16.))
                         .text_size(px(13.))
@@ -2102,6 +2417,27 @@ impl Desktop {
                 }),
         )
     }
+    fn message_alpha(&self, i: usize) -> f32 {
+        if self.panel.show_actions() {
+            return 1.;
+        }
+        let Some(&(start, from, on)) = self.panel.message_fades.get(&i) else {
+            return 0.;
+        };
+        let t = (start.elapsed().as_secs_f32() / 0.16).min(1.);
+        from + (if on { 1. } else { 0. } - from) * t * t * (3. - 2. * t)
+    }
+    fn hover_message(&mut self, i: usize, on: bool, cx: &mut Context<Self>) {
+        if self.panel.show_actions() || self.panel.message_fades.get(&i).is_some_and(|v| v.2 == on)
+        {
+            return;
+        }
+        let from = self.message_alpha(i);
+        self.panel
+            .message_fades
+            .insert(i, (std::time::Instant::now(), from, on));
+        cx.notify();
+    }
     fn chat(&self, width: f32, mobile: bool, cx: &mut Context<Self>) -> Div {
         let stacked = width <= 760.;
         let current = self.data.chat();
@@ -2121,46 +2457,31 @@ impl Desktop {
             .flex_1()
             .when(agent.is_some(), |d| d.flex_initial().min_h_0().w_full())
             .items_center();
+        let thread_inset = if mobile { 14. } else { 28. };
         let mut messages = col()
-            .max_w(px(820.))
+            .max_w(px(THREAD_WIDTH))
             .w_full()
             .flex_none()
             .when(agent.is_none(), |d| {
-                d.px(px(if mobile { 20. } else { 28. }))
+                d.px(px(thread_inset))
                     .pt(px(if mobile { 28. } else { 40. }))
                     .text_size(px(15.))
-                    .line_height(px(26.25))
+                    .line_height(px(23.5))
             })
-            .gap(px(30.));
+            .gap(px(if agent.is_some() { 30. } else { 8. }));
         if stacked && let Some(c) = agent {
             messages = messages
                 .pr(px(16.))
                 .child(self.run_heading(c, true, cx).mb(px(-6.)))
-                .child(self.tools_panel(true, cx).mb(px(-14.)));
+                .when(self.panel.inspector_open, |d| {
+                    d.child(self.tools_panel(true, cx).mb(px(-14.)))
+                });
         }
         let empty = agent.is_none() && current.is_none_or(|c| c.messages.is_empty());
         if empty {
-            history = history.justify_center().gap(px(24.)).child(koala_mark(
-                self.dark,
-                if self.panel.mobile { 96. } else { 116. },
-            ));
-            if (self.data.model.is_empty() || !self.model_online()) && self.tab != Tab::Code {
-                history = history.child(
-                    self.button(
-                        if self.model_online() {
-                            "Add model"
-                        } else {
-                            "Connect to model server"
-                        },
-                        SetupModel,
-                        cx,
-                    )
-                    .h(px(44.))
-                    .px(px(16.))
-                    .rounded(px(8.))
-                    .text_size(px(13.)),
-                );
-            }
+            history = history
+                .justify_center()
+                .child(self.mascot.sprite(self.panel.mobile));
         } else if let Some(c) = current {
             if agent.is_some() {
                 if let Some(active) = job {
@@ -2275,79 +2596,90 @@ impl Desktop {
                     ));
                     continue;
                 }
+                let time = stamp(m.time).replace(" AM", " am").replace(" PM", " pm");
+                let alpha = self.message_alpha(i);
                 if m.role == "user" {
-                    let mut heading = row()
+                    let copy_key = format!("#copy-request/{i}");
+                    let mut footer = row()
                         .justify_end()
+                        .items_center()
+                        .gap(px(3.))
                         .flex_wrap()
-                        .gap(px(10.))
-                        .when(m.from_browser, |h| {
-                            h.child(self.label("Browser").text_size(px(12.)))
+                        .when(m.from_browser, |d| {
+                            d.child(self.label("Browser").text_size(px(12.)))
                         })
+                        .child(self.label(time).text_size(px(12.)).mr(px(4.)))
                         .child(
-                            self.label(stamp(m.time))
-                                .text_size(px(12.))
-                                .line_height(px(16.8)),
+                            self.tab_button(
+                                &format!("Copy message {}", i + 1),
+                                Copy(m.content.clone()),
+                                copy_key.clone(),
+                                cx,
+                            )
+                            .aria_label("Copy message")
+                            .tooltip(screens::tip("Copy message".into()))
+                            .size(px(if mobile { 36. } else { 26. }))
+                            .justify_center()
+                            .child(self.symbol("copy-muted", 15.)),
                         );
                     if c.can_retry(i) {
                         let failed = c.retries_failure(i);
-                        heading = if job.is_none()
+                        let label = if failed {
+                            "Retry with saved context"
+                        } else {
+                            "Retry this message"
+                        };
+                        let glyph = self.tinted_mark(Mark::Refresh, 15., self.muted());
+                        footer = if job.is_none()
                             && !self.data.model.is_empty()
                             && (failed || self.model_online())
                         {
-                            heading.child(
-                                self.hit(
-                                    if failed {
-                                        "Retry with saved context"
-                                    } else {
-                                        "Retry this message"
-                                    },
-                                    RetryMessage(i),
-                                    cx,
-                                )
-                                .when(!failed, |d| {
-                                    d.tooltip(|_, cx| {
-                                        cx.new(|_| {
-                                            screens::InfoTip("Send this message again".into())
-                                        })
-                                        .into()
-                                    })
-                                })
-                                .h(px(25.))
-                                .px(px(4.))
-                                .underline()
-                                .text_size(px(12.))
-                                .child("Retry"),
+                            footer.child(
+                                self.hit(label, RetryMessage(i), cx)
+                                    .tooltip(screens::tip(label.into()))
+                                    .size(px(if mobile { 36. } else { 26. }))
+                                    .justify_center()
+                                    .child(glyph),
                             )
                         } else {
-                            heading.child(
-                                self.label("Retry")
-                                    .line_height(px(25.))
-                                    .underline()
-                                    .text_size(px(12.))
-                                    .px(px(4.))
-                                    .opacity(0.55),
+                            footer.child(
+                                row()
+                                    .id(("retry-offline", i))
+                                    .size(px(26.))
+                                    .justify_center()
+                                    .opacity(0.5)
+                                    .tooltip(screens::tip("Retry unavailable".into()))
+                                    .child(glyph),
                             )
                         };
                     }
+                    let focused = self.editor.key == copy_key
+                        || self
+                            .keyboard_action
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|cmd| matches!(cmd,RetryMessage(n) if *n==i));
                     messages = messages.child(
                         col()
                             .id(("user-message", i))
-                            .gap(px(4.))
+                            .on_hover(cx.listener(move |app, on: &bool, _, cx| {
+                                app.hover_message(i, *on, cx)
+                            }))
+                            .gap(px(2.))
                             .flex_none()
                             .when(!self.panel.behind_dialog, |d| {
                                 d.role(Role::Group).aria_label("You")
                             })
-                            .child(heading)
                             .child(
                                 row().justify_end().child(
                                     div()
-                                        .rounded(px(16.))
+                                        .rounded(px(13.))
                                         .rounded_br(px(4.))
-                                        .px(px(18.))
-                                        .py(px(12.))
+                                        .px(px(14.))
+                                        .py(px(8.))
                                         .max_w(relative(if mobile { 0.92 } else { 0.85 }))
                                         .bg(rgb(if self.dark { 0x2d2d2d } else { 0xf2f2f3 }))
-                                        .line_height(px(26.25))
+                                        .line_height(px(23.5))
                                         .child(self.read_only_text(
                                             match delivery.filter(|_| i == 0) {
                                                 Some(goal) => format!(
@@ -2360,24 +2692,21 @@ impl Desktop {
                                         )),
                                 ),
                             )
-                            .children(self.mail_disclosure(c, m, i, cx)),
+                            .children(self.mail_disclosure(c, m, i, cx))
+                            .child(footer.opacity(if focused { 1. } else { alpha })),
                     );
                 } else {
                     let model = c.run_model(m).unwrap_or("Assistant");
                     let mut response = col()
                         .id(("assistant-message", i))
-                        .group("answer")
+                        .on_hover(
+                            cx.listener(move |app, on: &bool, _, cx| app.hover_message(i, *on, cx)),
+                        )
                         .when(!self.panel.behind_dialog, |d| {
                             d.role(Role::Group).aria_label(model.to_owned())
                         })
-                        .gap(px(4.))
-                        .py(px(3.))
-                        .flex_none()
-                        .child(
-                            self.label(stamp(m.time))
-                                .text_size(px(12.))
-                                .line_height(px(16.8)),
-                        );
+                        .gap(px(3.))
+                        .flex_none();
                     let live = job.filter(|_| i == c.messages.len());
                     let (content, reasoning) =
                         live.map_or((&m.content, &m.reasoning), |j| (&j.output, &j.reasoning));
@@ -2401,7 +2730,7 @@ impl Desktop {
                         response = response.child(
                             self.read_only_text(goal.assessment.clone(), cx)
                                 .mt(px(10.))
-                                .line_height(px(26.25)),
+                                .line_height(px(23.5)),
                         );
                     }
                     if m.incomplete && !m.saved_error.is_empty() {
@@ -2445,7 +2774,7 @@ impl Desktop {
                         .aria_label(label)
                         .when(copied, |d| d.aria_description("Response copied."))
                         .tooltip(move |_, cx| cx.new(|_| screens::InfoTip(tip.clone())).into())
-                        .size(px(if mobile { 40. } else { 32. }))
+                        .size(px(if mobile { 36. } else { 26. }))
                         .flex_none()
                         .justify_center()
                         .when(!copied, |d| d.child(self.symbol("copy-muted", 16.)))
@@ -2456,22 +2785,21 @@ impl Desktop {
                                     .role(Role::Status)
                                     .aria_label("Response copied."),
                             )
-                        })
-                        .when(
-                            !self.panel.show_actions() && !copied && !keyboard_copy,
-                            |d| d.invisible().group_hover("answer", |s| s.visible()),
-                        );
+                        });
+                    let timing = if m.incomplete {
+                        String::new()
+                    } else {
+                        c.timing(m, detailed)
+                    };
+                    let meta = if timing.is_empty() {
+                        time
+                    } else {
+                        format!("{time} · {timing}")
+                    };
                     let actions = row()
-                        .gap(px(8.))
-                        .child(
-                            self.label(if m.incomplete {
-                                String::new()
-                            } else {
-                                c.timing(m, detailed)
-                            })
-                            .text_size(px(12.))
-                            .min_w_0(),
-                        )
+                        .gap(px(5.))
+                        .opacity(if keyboard_copy { 1. } else { alpha })
+                        .child(self.label(meta).text_size(px(12.)).min_w_0())
                         .child(copy);
                     messages = messages.child(response.child(actions));
                 }
@@ -2608,9 +2936,7 @@ impl Desktop {
                 ))
                 .child(space());
         }
-        if agent.is_none() {
-            links = links.child(link("Show Project Tools", show(Layer::Enabled, ""), cx));
-        }
+
         // A running agent exposes Stop in the fixed header. Do not register a
         // hidden input or send button in the keyboard or accessibility order.
         let live_run = agent.and(job);
@@ -2618,16 +2944,17 @@ impl Desktop {
             None
         } else {
             // Register the action after the message and dictation controls.
+            let action_size = px(action_height(mobile));
             let send = |cx: &mut Context<Self>| {
                 if job.is_some() {
                     self.tab_button("Stop", Stop, "#composer/stop".into(), cx)
-                        .size(px(40.))
+                        .size(action_size)
                         .flex_none()
-                        .rounded(px(10.))
+                        .rounded_full()
                         .justify_center()
                         .bg(self.ink())
                         .text_color(self.bg())
-                        .child(div().size(px(12.)).rounded(px(2.)).bg(self.bg()))
+                        .child(div().size(px(10.)).rounded(px(2.)).bg(self.bg()))
                 } else {
                     let enabled = self.model_online()
                         && !self.data.model.is_empty()
@@ -2652,31 +2979,33 @@ impl Desktop {
                                     .aria_description("Unavailable")
                             })
                     };
-                    send.size(px(40.))
+                    send.size(action_size)
                         .flex_none()
-                        .rounded(px(10.))
+                        .rounded_full()
                         .justify_center()
                         .bg(if enabled {
                             self.accent()
                         } else if self.dark {
-                            rgb(0x303030)
+                            rgb(0x404040)
                         } else {
-                            rgb(0xececee)
+                            rgb(0xe9e9eb)
                         })
-                        .child(icon(
-                            if enabled && self.dark {
-                                "arrow"
-                            } else if enabled {
-                                "arrow-light"
-                            } else {
-                                "arrow-muted"
-                            },
-                            20.,
-                        ))
+                        .child(if enabled {
+                            icon(if self.dark { "arrow" } else { "arrow-light" }, ACTION_ICON)
+                        } else {
+                            widgets::glyph(
+                                "arrow",
+                                ACTION_ICON,
+                                Some(if self.dark { [174; 3] } else { [110; 3] }),
+                            )
+                        })
                 }
             };
-            let focused = !self.panel.behind_dialog
-                && (self.editor.key == "prompt" || self.editor.key.starts_with("#composer/"));
+            let model_name = if self.data.model.is_empty() {
+                "Choose model".to_string()
+            } else {
+                self.data.model.clone()
+            };
             let failure = current.filter(|c| {
                 !c.error.is_empty()
                     && c.agent_stop().is_none()
@@ -2692,12 +3021,12 @@ impl Desktop {
             });
             let composer = col()
                 .w_full()
-                .max_w(px(860.))
+                .max_w(px(THREAD_WIDTH))
                 .flex_none()
                 .when(agent.is_none(), |d| {
-                    d.pb(px(if mobile { 16. } else { 28. }))
+                    d.pb(px(if mobile { 16. } else { 22. }))
                         .pt(px(if mobile { 12. } else { 18. }))
-                        .px(px(if mobile { 14. } else { 28. }))
+                        .px(px(thread_inset))
                 })
                 .when(agent.is_some(), |d| {
                     d.mt(px(if stacked { 8. } else { 16. }))
@@ -2707,42 +3036,25 @@ impl Desktop {
                 .when_some(failure, |d, c| {
                     d.child(self.failure_banner(c, mobile || width <= 760., cx))
                 })
-                .when(agent.is_none(), |d| d.child(links))
+                .when(agent.is_none(), |d| {
+                    d.child(links).child(self.provider_bar(cx))
+                })
                 .child(
-                    row()
+                    col()
                         .flex_none()
-                        .items_end()
-                        .py(px(if mobile { 9. } else { 12. }))
-                        .pl(px(if mobile { 14. } else { 18. }))
-                        .pr(px(if mobile { 9. } else { 12. }))
-                        .gap(px(if mobile { 10. } else { 14. }))
-                        .rounded(px(16.))
+                        .w_full()
+                        .px(px(6.))
+                        .pt(px(4.))
+                        .pb(px(5.))
+                        .gap(px(9.))
+                        .rounded(px(14.))
                         .border_1()
-                        .border_color(if focused {
-                            self.focus_color()
-                        } else {
-                            self.control_line()
-                        })
-                        .bg(self.control())
-                        .shadow(vec![BoxShadow {
-                            color: rgba(if self.dark { 0x00000024 } else { 0x00000008 }).into(),
-                            offset: point(px(0.), px(4.)),
-                            blur_radius: px(9.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
-                        .when(focused, |d| {
-                            d.shadow(vec![BoxShadow {
-                                color: rgba(if self.dark { 0x339cff33 } else { 0x339cff26 }).into(),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(0.),
-                                spread_radius: px(3.),
-                                inset: false,
-                            }])
-                        })
+                        .border_color(rgb(if self.dark { 0x333333 } else { 0xe9e9e9 }))
+                        .bg(rgb(if self.dark { 0x2d2d2d } else { 0xfafafa }))
                         .child(
                             div()
-                                .flex_1()
+                                .w_full()
+                                .px(px(6.))
                                 .relative()
                                 .min_w_0()
                                 .child(self.input(
@@ -2757,22 +3069,70 @@ impl Desktop {
                                     } else {
                                         "Message"
                                     },
-                                    42.,
+                                    36.,
                                     cx,
                                 ))
                                 .when(self.editor.key == "prompt", |d| {
                                     d.child(self.scrollbar(&self.editor.scroll, cx))
                                 }),
                         )
-                        .when(agent.is_none() && cfg!(target_os = "macos"), |d| {
-                            d.child(
-                                self.mic("prompt", cx)
-                                    .size(px(40.))
-                                    .flex_none()
-                                    .self_center(),
-                            )
-                        })
-                        .child(send(cx)),
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(px(4.))
+                                .when(agent.is_none(), |d| {
+                                    d.child(
+                                        self.tab_button(
+                                            "Project tools",
+                                            show(Layer::Enabled, ""),
+                                            "#composer/tools".into(),
+                                            cx,
+                                        )
+                                        .tooltip(screens::tip("Project tools".into()))
+                                        .size(action_size)
+                                        .justify_center()
+                                        .flex_none()
+                                        .rounded_full()
+                                        .hover(|s| {
+                                            s.bg(rgba(if self.dark {
+                                                0xffffff1c
+                                            } else {
+                                                0x00000012
+                                            }))
+                                        })
+                                        .child(self.mark(Mark::Plus, 20.)),
+                                    )
+                                })
+                                .child(
+                                    self.tab_button(
+                                        "Choose model",
+                                        Go(View::Model),
+                                        "#composer/model".into(),
+                                        cx,
+                                    )
+                                    .h(action_size)
+                                    .hover(|s| {
+                                        s.bg(rgba(if self.dark { 0xffffff12 } else { 0x0000000d }))
+                                    })
+                                    .max_w(px((width * 0.4).min(240.)))
+                                    .gap(px(4.))
+                                    .px(px(ACTION_PADDING))
+                                    .text_size(px(13.))
+                                    .text_color(self.muted())
+                                    .child(div().min_w_0().truncate().child(model_name))
+                                    .child(self.symbol("chevron-muted", ACTION_ICON)),
+                                )
+                                .child(space())
+                                .when(agent.is_none() && cfg!(target_os = "macos"), |d| {
+                                    d.child(
+                                        self.mic("prompt", cx)
+                                            .size(action_size)
+                                            .flex_none()
+                                            .self_center(),
+                                    )
+                                })
+                                .child(send(cx)),
+                        ),
                 );
             Some(row().flex_none().justify_center().child(composer))
         };
@@ -2794,7 +3154,22 @@ impl Desktop {
                             w.request_animation_frame();
                         }
                     })
-                    .child(history.when(gutter, |d| d.mr(px(15.))))
+                    .child(history)
+                    .when(chat_scroll, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right(px(if gutter { 15. } else { 0. }))
+                                .h(px(22.))
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(self.bg(), 0.),
+                                    linear_color_stop(Rgba { a: 0., ..self.bg() }, 1.),
+                                )),
+                        )
+                    })
                     .child(self.scrollbar(&self.history, cx).when(gutter, |d| {
                         d.w(px(15.))
                             .bg(self.control())
@@ -2829,7 +3204,9 @@ impl Desktop {
                     .min_h_0()
                     .flex_1()
                     .child(thread.min_w_0())
-                    .child(self.tools_panel(false, cx)),
+                    .when(self.panel.inspector_open, |d| {
+                        d.child(self.tools_panel(false, cx))
+                    }),
             );
             return col()
                 .items_center()
@@ -2841,6 +3218,9 @@ impl Desktop {
                 .child(content);
         }
         let mut body = row().flex_1().min_h_0().overflow_hidden().child(thread);
+        if !self.panel.inspector_open {
+            return view.child(body);
+        }
         if stacked {
             view = view.child(self.tools_panel(true, cx));
         } else {
@@ -4560,7 +4940,7 @@ impl Desktop {
                                         cx,
                                     ))
                                     .child(self.button(
-                                        if c.archived { "Restore" } else { "Archive" },
+                                        if c.archived { "Unsettle" } else { "Settle" },
                                         if c.archived {
                                             Select(c.id.clone())
                                         } else {
@@ -5158,7 +5538,7 @@ impl Desktop {
                         .any(|c| c.id == self.editing && !c.agent.is_empty())
                     {
                         actions = actions.child(self.link_button(
-                            "Archive run",
+                            "Settle run",
                             Archive(self.editing.clone()),
                             cx,
                         ));
@@ -8005,8 +8385,23 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.panel.fade_chat != self.data.current {
+            self.panel.message_fades.clear();
+            self.panel.fade_chat.clone_from(&self.data.current);
+        }
+        self.panel.message_fades.retain(|_, (start, _, on)| {
+            let animating = start.elapsed().as_millis() < 160;
+            if animating {
+                w.request_animation_frame();
+            }
+            *on || animating
+        });
+
         if SMOKE_HOME.get().is_some() {
-            assert!(!self.blocked && self.profile.is_some(), "Clean profile did not open");
+            assert!(
+                !self.blocked && self.profile.is_some(),
+                "Clean profile did not open"
+            );
             w.on_next_frame(|window, cx| {
                 let size = window.viewport_size();
                 assert!(size.width > px(300.) && size.height > px(300.));
@@ -8118,7 +8513,7 @@ impl Render for Desktop {
         }
         let has_sheet = matches!(self.view, View::Evals | View::Contexts | View::Activity);
         let has_overlay = self.panel.overlay.is_some();
-        let has_dialog = self.modal.is_some() || has_overlay;
+        let has_dialog = self.modal.is_some() || has_overlay || self.panel.pick_chat_project;
         self.panel.behind_dialog = (mobile && self.menu) || has_sheet || has_dialog;
         let reader =
             if self.panel.overlay == Some(Layer::Flow) && !self.get("ext_detail").is_empty() {
@@ -8163,7 +8558,7 @@ impl Render for Desktop {
                 }))
                 .on_action(cx.listener(|app, _: &NewConversation, _, cx| {
                     if app.modal.is_none() && app.panel.overlay.is_none() {
-                        app.dispatch(New(app.data.project.clone()), cx)
+                        app.dispatch(PickChatProject, cx)
                     }
                 }))
                 .on_action(cx.listener(|app, _: &ShowHistory, _, cx| {
@@ -8182,6 +8577,10 @@ impl Render for Desktop {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|app, _, _, cx| {
+                        if app.panel.provider_menu {
+                            app.panel.provider_menu = false;
+                            cx.notify();
+                        }
                         if matches!(app.editor.key.as_str(), "#reading" | "#summary") {
                             app.panel.summary_reading.get_mut().clear();
                             app.panel.reading.get_mut().clear();
@@ -8193,7 +8592,9 @@ impl Render for Desktop {
                 .on_key_down(cx.listener(Self::keys))
                 .on_mouse_move(cx.listener(Self::drag))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::release));
+        self.mascot.begin_render(w.scale_factor());
         if self.blocked {
+            self.mascot.pause();
             #[cfg(feature = "snapshots")]
             if let Ok(path) = std::env::var("BB_SNAPSHOT") {
                 w.on_next_frame(move |window, cx| {
@@ -8305,6 +8706,10 @@ impl Render for Desktop {
         } else {
             self.page_view(main, cx)
         };
+        self.mascot.schedule(
+            self.window_active && !self.panel.behind_dialog && !has_overlay,
+            cx,
+        );
         root = root.child(body.child(content));
         if sidebar > 0. {
             root = root.child(self.sidebar_control(sidebar, width, cx));
@@ -8497,6 +8902,12 @@ impl Render for Desktop {
                 cover!(Plane::Confirmation);
                 root = root.child(self.confirm_tool_removal(width, height, cx));
             }
+        }
+        if self.panel.pick_chat_project {
+            self.panel.behind_dialog = false;
+            self.fields.borrow_mut().clear();
+            self.keyboard_action.borrow_mut().take();
+            root = root.child(self.chat_palette(width, height, cx));
         }
         #[cfg(all(target_os = "macos", not(test)))]
         self.panel.backdrop.finish(w);
