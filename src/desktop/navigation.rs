@@ -647,9 +647,9 @@ pub fn sidebar_width(preference: f32, viewport: f32) -> f32 {
     let preferred = if (220. ..=520.).contains(&preference) {
         preference
     } else if viewport <= 760. {
-        280.
+        232.
     } else {
-        300.
+        252.
     };
     preferred.min(sidebar_max(viewport)).round()
 }

@@ -223,6 +223,12 @@ pub(super) enum Mark {
     HeaderBack,
     Folded,
     Plus,
+    Details,
+    Search,
+    Filter,
+    Compose,
+    Laptop,
+    Undo,
     Forward,
     Down,
     Edit,
@@ -250,6 +256,44 @@ impl Desktop {
                     let mut path = PathBuilder::stroke(px(unit * 1.7));
                     let lines: &[&[(u8, u8)]] = match shape {
                         Mark::Folded => &[&[(10, 8), (14, 12), (10, 16)]],
+                        Mark::Details => &[
+                            &[(3, 6), (21, 6)],
+                            &[(3, 12), (21, 12)],
+                            &[(3, 18), (16, 18)],
+                        ],
+                        Mark::Laptop => &[
+                            &[(4, 16), (4, 5), (20, 5), (20, 16), (4, 16)],
+                            &[(4, 16), (2, 19), (22, 19), (20, 16)],
+                        ],
+                        Mark::Search => {
+                            let radius = point(px(7. * unit), px(7. * unit));
+                            path.move_to(pt(3., 10.));
+                            path.arc_to(radius, px(0.), false, true, pt(17., 10.));
+                            path.arc_to(radius, px(0.), false, true, pt(3., 10.));
+                            &[&[(15, 15), (21, 21)]]
+                        }
+                        Mark::Filter => &[
+                            &[(2, 5), (22, 5)],
+                            &[(6, 12), (18, 12)],
+                            &[(9, 19), (15, 19)],
+                        ],
+                        Mark::Compose => &[
+                            &[
+                                (12, 4),
+                                (4, 4),
+                                (3, 5),
+                                (3, 20),
+                                (4, 21),
+                                (19, 21),
+                                (20, 20),
+                                (20, 12),
+                            ],
+                            &[(9, 15), (10, 11), (19, 2), (22, 5), (13, 14), (9, 15)],
+                        ],
+                        Mark::Undo => &[
+                            &[(9, 5), (3, 11), (9, 17)],
+                            &[(3, 11), (15, 11), (19, 13), (21, 17), (21, 20)],
+                        ],
                         Mark::Plus => &[&[(5, 12), (19, 12)], &[(12, 5), (12, 19)]],
                         Mark::Trash => &[
                             &[(3, 6), (21, 6)],
@@ -688,7 +732,12 @@ impl Desktop {
                 |d| {
                     d.shadow(vec![BoxShadow {
                         inset: false,
-                        color: self.focus_color().into(),
+                        color: if self.editor.key.starts_with("#composer/") {
+                            self.muted()
+                        } else {
+                            self.focus_color()
+                        }
+                        .into(),
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(0.),
                         spread_radius: px(2.),
@@ -884,7 +933,14 @@ impl Desktop {
             text = text.with_highlights([(
                 to_offset(r.start)..to_offset(r.end),
                 HighlightStyle {
-                    background_color: Some(rgba(0x429dff60).into()),
+                    background_color: Some(
+                        rgba(if key == "prompt" {
+                            0x88888866
+                        } else {
+                            0x429dff60
+                        })
+                        .into(),
+                    ),
                     ..Default::default()
                 },
             )]);
@@ -933,6 +989,11 @@ impl Desktop {
             let focus = self.focus.clone();
             let editable = self.editable(key) && !private_field(key);
             let prompt = key == "prompt";
+            let caret_color = if prompt || key == "chat_project_query" {
+                self.ink()
+            } else {
+                rgb(0x288fff)
+            };
             let reveal = self.editor.reveal.clone();
             let handle = self.editor.scroll.clone();
             let form = self.form_viewport();
@@ -979,10 +1040,7 @@ impl Desktop {
                                     }
                                 }
                             }
-                            w.paint_quad(fill(
-                                Bounds::new(p, size(px(1.5), px(20.))),
-                                rgb(0x288fff),
-                            ));
+                            w.paint_quad(fill(Bounds::new(p, size(px(1.5), px(20.))), caret_color));
                         }
                     },
                 )
@@ -1109,34 +1167,49 @@ impl Desktop {
             .when(single, |d| d.flex().overflow_x_scroll().overflow_y_hidden())
             .when(!single, |d| d.overflow_y_scroll())
             .when(yaml, |d| d.flex().items_start().overflow_x_scroll())
-            .text_color(if empty {
+            .text_color(if empty && key == "prompt" {
+                rgb(if self.dark { 0xc9c8c5 } else { 0x565656 })
+            } else if empty {
                 rgb(if self.dark { 0xa7a7a7 } else { 0x6b6e73 })
             } else {
                 self.ink()
             })
             .py(px(if key == "prompt" { 8. } else { 9. }))
-            .when(key != "prompt", |d| {
-                d.px(px(if matches!(key, "source" | "yaml" | "html") {
-                    10.
-                } else {
-                    13.
-                }))
-                .when(
-                    matches!(
-                        key,
-                        "system" | "context" | "memory" | "instructions" | "goal"
-                    ),
-                    |d| d.py(px(12.)),
-                )
-                .rounded(px(8.))
-                .bg(self.control())
-                .border_1()
-                .border_color(if focus {
-                    self.focus_color()
-                } else {
-                    self.control_line()
-                })
-            })
+            .when(
+                matches!(
+                    key,
+                    "queue_search" | "provider_search" | "chat_project_query"
+                ),
+                |d| d.py(px(5.)).px(px(0.)).text_size(px(14.)),
+            )
+            .when(
+                !matches!(
+                    key,
+                    "prompt" | "queue_search" | "provider_search" | "chat_project_query"
+                ),
+                |d| {
+                    d.px(px(if matches!(key, "source" | "yaml" | "html") {
+                        10.
+                    } else {
+                        13.
+                    }))
+                    .when(
+                        matches!(
+                            key,
+                            "system" | "context" | "memory" | "instructions" | "goal"
+                        ),
+                        |d| d.py(px(12.)),
+                    )
+                    .rounded(px(8.))
+                    .bg(self.control())
+                    .border_1()
+                    .border_color(if focus {
+                        self.focus_color()
+                    } else {
+                        self.control_line()
+                    })
+                },
+            )
             .when(
                 key.starts_with("eval_")
                     || key.starts_with("access_")
@@ -1418,6 +1491,36 @@ impl Desktop {
             }
             return;
         }
+        if self.panel.pick_chat_project && self.editor.marked.is_none() {
+            match key {
+                "escape" => {
+                    cx.stop_propagation();
+                    return self.dispatch(PickChatProject, cx);
+                }
+                "up" | "down" | "tab" | "enter" => {
+                    cx.stop_propagation();
+                    let choices = self.chat_project_options();
+                    let n = choices.len();
+                    let index = self.panel.chat_choice.min(n - 1);
+                    if key == "enter" {
+                        if !e.is_held {
+                            self.dispatch(choices[index].1.clone(), cx);
+                        }
+                        return;
+                    }
+                    let next = if key == "up" || key == "tab" && shift {
+                        (index + n - 1) % n
+                    } else {
+                        (index + 1) % n
+                    };
+                    self.panel.chat_choice = next;
+                    self.panel.chat_choices.scroll_to_item(next);
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if key == "escape"
             && name == "address"
             && !self.panel.full
@@ -1589,7 +1692,7 @@ impl Desktop {
                     && self.modal.is_none()
                     && self.panel.overlay.is_none() =>
                 {
-                    return self.dispatch(New(self.data.project.clone()), cx);
+                    return self.dispatch(PickChatProject, cx);
                 }
                 "f" if !shift
                     && !k.modifiers.alt
@@ -1610,6 +1713,15 @@ impl Desktop {
             }
         }
         if key == "escape" {
+            if self.panel.provider_menu {
+                return self.dispatch(ToggleProviderMenu, cx);
+            }
+            if self.panel.queue_filter_open {
+                return self.dispatch(ToggleQueueFilter, cx);
+            }
+            if name == "queue_search" && !self.get(&name).is_empty() {
+                return self.dispatch(ClearQueueSearch, cx);
+            }
             if name == "ext_query"
                 && self.panel.overlay == Some(panels::Layer::Flow)
                 && self.get("ext_detail").is_empty()

@@ -181,7 +181,7 @@ impl Desktop {
             .flex_wrap()
             .justify_end()
             .child(button(
-                "Archive chat",
+                "Settle chat",
                 Archive(self.editing.clone()),
                 112.,
                 cx,
@@ -453,7 +453,7 @@ impl Desktop {
             .border_color(self.line())
             .mb(px(8.))
             .flex_none();
-        for (text, is_archived, w) in [("Active", false, 75.), ("Archived", true, 92.)] {
+        for (text, is_archived, w) in [("Active", false, 75.), ("Settled", true, 92.)] {
             let active = archived == is_archived;
             tabs = tabs.child(
                 self.hit(
@@ -540,13 +540,13 @@ impl Desktop {
             empty = false;
         }
         if empty {
-            let status = if archived { "archived" } else { "active" };
+            let status = if archived { "settled" } else { "active" };
             list = list.child(format!("No {status} {noun}."));
         }
         let submit = if archived {
-            "Restore selected"
+            "Unsettle selected"
         } else {
-            "Archive selected"
+            "Settle selected"
         };
         let w = px(if small { 131. } else { 139. });
         let mut actions = row()

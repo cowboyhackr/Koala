@@ -111,6 +111,10 @@ mod evals;
 mod exchanges;
 mod execution;
 mod fabrication;
+mod layout;
+mod mascot;
+#[cfg(all(target_os = "macos", any(test, not(feature = "snapshots"))))]
+mod migration;
 mod page_update;
 mod session_keys;
 mod store;
@@ -122,9 +126,6 @@ mod tool_feedback;
 mod tool_icons;
 mod tool_settings;
 mod tree_preview;
-#[cfg(all(target_os = "macos", any(test, not(feature = "snapshots"))))]
-mod migration;
-mod layout;
 mod vault;
 #[cfg(feature = "snapshots")]
 mod view_check;
@@ -196,6 +197,8 @@ enum Cmd {
     Open(Modal, String),
     Close,
     Save,
+    PickChatProject,
+    NewUnscoped,
     New(String),
     Select(String),
     Fold(String),
@@ -241,6 +244,13 @@ enum Cmd {
     Write,
     Discard,
     ToggleWorkspace,
+    ToggleInspector,
+    ToggleProviderMenu,
+    ToggleActive,
+    ToggleSettled,
+    ToggleQueueFilter,
+    FilterQueue(Option<String>),
+    ClearQueueSearch,
     HideWorkspace,
     ResumeBrowser(bool),
     ReviewSource,
@@ -334,6 +344,7 @@ struct ParentEditor {
 }
 struct Desktop {
     window_active: bool,
+    mascot: mascot::Mascot,
     close_observer: Option<gpui::Subscription>,
     #[cfg(feature = "snapshots")]
     snapshot_frames: u8,
@@ -412,6 +423,7 @@ impl Desktop {
         let blocked = profile.is_none();
         let mut a = Self {
             window_active: w.is_window_active(),
+            mascot: Default::default(),
             close_observer: None,
             share: None,
             parents: Vec::new(),
@@ -780,6 +792,14 @@ impl Desktop {
         self.update_field(k, value);
     }
     fn update_field(&mut self, k: &str, value: String) {
+        if k == "chat_project_query" {
+            self.panel.chat_choice = 0;
+            self.panel.chat_choices.set_offset(point(px(0.), px(0.)));
+        }
+        if k == "queue_search" {
+            self.panel.nav_scroll.set_offset(point(px(0.), px(0.)));
+            self.panel.settled_scroll.set_offset(point(px(0.), px(0.)));
+        }
         if k == "changes_page" && self.yes("diff") {
             self.panel.reveal_changes.set(true);
         }
@@ -1585,6 +1605,7 @@ impl Desktop {
                 if self.view == View::Connections {
                     self.put("project_account", key.clone());
                 } else if is_new {
+                    self.reset_queue();
                     self.data.new_chat(key.clone(), String::new());
                     self.go(if self.tab == Tab::Code {
                         View::Files
@@ -3043,7 +3064,7 @@ impl Desktop {
             return false;
         }
         let locked = match cmd {
-            New(_) => self.view == View::Chat,
+            New(_) | NewUnscoped | PickChatProject => self.view == View::Chat,
             Toggle(k) => matches!(k.as_str(), "option0" | "option1"),
             Select(id) => {
                 *id != self.data.current
@@ -3102,6 +3123,8 @@ impl Desktop {
                     | ChatFile(_, _, _)
                     | Select(_)
                     | New(_)
+                    | NewUnscoped
+                    | PickChatProject
                     | Extra(
                         Operation::Reflection
                             | Operation::CloseReflection
@@ -3179,7 +3202,21 @@ impl Desktop {
         error || response
     }
 
+    fn reset_queue(&mut self) {
+        self.panel.active_collapsed = false;
+        self.panel.queue_project = None;
+        self.put("queue_search", "");
+    }
     fn action(&mut self, cmd: Cmd, cx: &mut Context<Self>) -> Result<()> {
+        if !matches!(cmd, ToggleProviderMenu) {
+            self.panel.provider_menu = false;
+        }
+        if !matches!(cmd, ToggleQueueFilter) {
+            self.panel.queue_filter_open = false;
+        }
+        if !matches!(cmd, PickChatProject) {
+            self.panel.pick_chat_project = false;
+        }
         let file_menu = self.panel.file_menu.is_some();
         if !matches!(
             cmd,
@@ -3197,7 +3234,7 @@ impl Desktop {
         self.remember_conversation();
         if self.data.project == REFLECTION
             && self.data.reflection.is_some()
-            && (matches!(&cmd, SetupModel | New(_))
+            && (matches!(&cmd, SetupModel | New(_) | NewUnscoped)
                 || matches!(&cmd, Go(v) if !matches!(v, View::Chat | View::Workspace | View::Page | View::Files)))
         {
             self.close_reflection()?;
@@ -3328,6 +3365,25 @@ impl Desktop {
                 self.form.remove("address");
                 task.answer.send(reply).map_err(|_| "The request ended.")?;
             }
+            ToggleActive => self.panel.active_collapsed = !self.panel.active_collapsed,
+            ToggleSettled => self.panel.settled_open = !self.panel.settled_open,
+            ToggleQueueFilter => {
+                self.panel.queue_filter_open = !self.panel.queue_filter_open;
+                self.panel.nav_scroll.set_offset(point(px(0.), px(0.)));
+            }
+            FilterQueue(project) => {
+                self.panel.queue_project = project;
+                self.panel.active_collapsed = false;
+            }
+            ClearQueueSearch => self.put("queue_search", ""),
+            ToggleProviderMenu => {
+                self.panel.provider_menu = !self.panel.provider_menu;
+                self.put("provider_search", "");
+                if !self.panel.provider_menu {
+                    self.focus_field("#composer/provider");
+                }
+            }
+            ToggleInspector => self.panel.inspector_open = !self.panel.inspector_open,
             ToggleWorkspace | HideWorkspace => {
                 if matches!(cmd, ToggleWorkspace)
                     && let Some((id, help)) = self.workspace_assistance()
@@ -3603,16 +3659,39 @@ impl Desktop {
                     self.save(cx)?
                 }
             }
+            PickChatProject => {
+                if self.tab == Tab::Agents || self.panel.full || self.data.reflection.is_some() {
+                    return self.action(New(String::new()), cx);
+                }
+                self.panel.pick_chat_project = !self.panel.pick_chat_project;
+                if self.panel.pick_chat_project {
+                    self.put("chat_project_query", "");
+                    self.focus_field("chat_project_query");
+                } else {
+                    self.focus_field(&format!("#area-tab/{:?}", self.tab));
+                }
+            }
+            NewUnscoped => {
+                self.reset_queue();
+                self.data.new_chat(String::new(), String::new());
+                self.tab = Tab::Chats;
+                self.go(View::Chat);
+            }
             New(project) => {
                 let project = if project == REFLECTION {
                     self.data.project.clone()
                 } else {
                     project
                 };
-                self.data.begin_chat(&project, self.tab == Tab::Code)?;
-                if self.tab == Tab::Agents {
-                    self.tab = Tab::Chats;
-                }
+                let code = self
+                    .data
+                    .projects
+                    .iter()
+                    .find(|p| p.id == project)
+                    .map_or(self.tab == Tab::Code, |p| p.code);
+                self.data.begin_chat(&project, code)?;
+                self.reset_queue();
+                self.tab = if code { Tab::Code } else { Tab::Chats };
                 self.go(if self.tab == Tab::Code {
                     View::Files
                 } else {
@@ -3628,6 +3707,7 @@ impl Desktop {
                     .ok_or("Chat unavailable.")?;
                 if self.data.chats[i].archived {
                     self.change_history(&[i], false)?;
+                    self.panel.active_collapsed = false;
                 }
                 let c = &mut self.data.chats[i];
                 c.unread = false;
@@ -4342,7 +4422,7 @@ impl Desktop {
                 let trigger = if chat.agent.is_empty() && chat.project.is_empty() {
                     "#activity".into()
                 } else if chat.agent.is_empty() {
-                    format!("#row-menu/project/{}", chat.project)
+                    format!("#area-tab/{:?}", self.tab)
                 } else {
                     format!("#row-menu/agent/{}", chat.agent)
                 };
@@ -4960,8 +5040,13 @@ fn main() {
     #[cfg(not(feature = "snapshots"))]
     if std::env::var_os("BB_SNAPSHOT").is_some()
         || std::env::var_os("BB_VIEW").is_some()
-        || matches!(std::env::args_os().nth(1).as_deref().and_then(|a| a.to_str()),
-            Some("--compare-views" | "--check-preview-storage" | "--snapshot-build"))
+        || matches!(
+            std::env::args_os()
+                .nth(1)
+                .as_deref()
+                .and_then(|a| a.to_str()),
+            Some("--compare-views" | "--check-preview-storage" | "--snapshot-build")
+        )
     {
         eprintln!("This operation requires a snapshot build.");
         std::process::exit(2);
@@ -4983,9 +5068,7 @@ fn main() {
     let action = std::env::args_os().nth(1);
     let mail_only = action.as_deref() == Some(std::ffi::OsStr::new("--check-mailboxes"));
     if mail_only || action.as_deref() == Some(std::ffi::OsStr::new("--check-connections")) {
-        if std::env::args_os().len() != 2
-            || cfg!(any(test, feature = "snapshots"))
-        {
+        if std::env::args_os().len() != 2 || cfg!(any(test, feature = "snapshots")) {
             eprintln!("Use the regular Koala build without additional arguments.");
             std::process::exit(2);
         }
@@ -5072,7 +5155,10 @@ fn main() {
     if action.as_deref() == Some(std::ffi::OsStr::new("--import-backbone")) {
         match migration::import(&home()) {
             Ok(summary) => println!("{summary}"),
-            Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
         }
         return;
     }
@@ -5117,7 +5203,7 @@ fn install_dock_actions(cx: &mut App) {
     })
     .on_action(|_: &NewConversation, cx| {
         if cx.windows().is_empty() {
-            present_desktop(cx, Some(Cmd::New(String::new())));
+            present_desktop(cx, Some(Cmd::PickChatProject));
         }
     })
     .on_action(|_: &SettingsWindow, cx| {
