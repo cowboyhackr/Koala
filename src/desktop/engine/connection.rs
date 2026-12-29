@@ -88,7 +88,7 @@ pub fn test(
     stop: &Stop,
 ) -> Result<()> {
     if !valid(model) {
-        return Err("Select a local model before testing.".into());
+        return Err("Select a model before testing.".into());
     }
     if !(1024..=262144).contains(&context) {
         return Err("Enter a context length from 1,024 to 262,144 tokens.".into());
@@ -149,13 +149,18 @@ mod tests {
     };
     #[test]
     fn isolated_list_and_stream_for_each_protocol() {
-        for compatible in [false, true] {
+        for (compatible, named) in [(false, false), (false, true), (true, false), (true, true)] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!(
                 "http://{}{}",
                 listener.local_addr().unwrap(),
                 if compatible { "/v1" } else { "" }
             );
+            let url = if named {
+                crate::local_api::Local::new(&url).unwrap().reference()
+            } else {
+                url
+            };
             let thread = std::thread::spawn(move || {
                 for post in [false, true] {
                     let (mut stream, _) = listener.accept().unwrap();
@@ -198,6 +203,7 @@ mod tests {
                         r.read_exact(&mut buf).unwrap();
                         let body: Value = serde_json::from_slice(&buf).unwrap();
                         assert_eq!(body["model"], "local");
+                        assert_eq!(body.get("enable_tools").is_some(), named && compatible);
                         assert_eq!(
                             body["messages"],
                             json!([{"role":"user","content":"Reply with OK."}])

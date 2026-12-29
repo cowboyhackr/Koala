@@ -16,7 +16,7 @@ fn probe(key: &str, all: &[Connection]) -> Result<()> {
     if let Some(local) = &c.local {
         return engine::models(&local.reference(), None, false)
             .map(|_| ())
-            .map_err(|_| "Cannot load the local model list.".into());
+            .map_err(|_| "Cannot load the model list.".into());
     }
     if let Some(revision) = &c.youtube {
         return youtube::test_connection(revision);
@@ -136,7 +136,7 @@ pub(super) fn audit(data: &Store) -> Vec<(&'static str, bool)> {
             .selected_server()
             .and_then(|s| engine::list_models(&s, None, false))
             .is_ok_and(|models| data.model.is_empty() || models.contains(&data.model));
-        results.push(("Selected local model", available));
+        results.push(("Selected model", available));
     }
     for c in &data.connections {
         if data.inactive(&c.id) || c.id == data.model_connection || c.id.is_empty() {
@@ -145,7 +145,7 @@ pub(super) fn audit(data: &Store) -> Vec<(&'static str, bool)> {
         let label = if c.pages.is_some() {
             "Cloudflare Pages"
         } else if c.local.is_some() {
-            "Local model API"
+            "Model server"
         } else if c.youtube.is_some() {
             "YouTube"
         } else {

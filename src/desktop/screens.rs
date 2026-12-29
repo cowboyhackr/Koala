@@ -46,6 +46,71 @@ impl Desktop {
             .text_size(px(if self.panel.mobile { 26. } else { 30. }))
             .line_height(px(if self.panel.mobile { 31.2 } else { 36. }))
     }
+    pub fn network_model_card(&self, cx: &mut Context<Self>) -> Div {
+        let address = self.get("server").trim();
+        let label = if local_api::plain_network(address) {
+            "Server URL (unencrypted)"
+        } else {
+            "Server URL"
+        };
+        let mut card = self
+            .card()
+            .child(bold("Remote model server"))
+            .child(self.field("server", label, 44., cx))
+            .child(
+                row().child(
+                    self.primary(
+                        if self.server_check {
+                            "Connecting…"
+                        } else {
+                            "Connect"
+                        },
+                        Connect,
+                        cx,
+                    )
+                    .h(px(44.)),
+                ),
+            );
+        if let Some((server, result)) = &self.network_models {
+            match result {
+                Ok(names) => {
+                    let active = self.data.selected_server().as_ref() == Ok(server)
+                        && names.contains(&self.data.model);
+                    card = card.child(self.combo(
+                        "network_model",
+                        if active {
+                            "Active model"
+                        } else {
+                            "Available models"
+                        },
+                        if active {
+                            &self.data.model
+                        } else {
+                            "Select a model"
+                        },
+                        names.iter().map(|m| (m.clone(), m.clone())).collect(),
+                        cx,
+                    ));
+                }
+                Err(error) => {
+                    card = card.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(if self.dark { 0xff817d } else { 0xba2623 }))
+                            .child(error.clone()),
+                    );
+                }
+            }
+        } else if !self.server_check
+            && !address.is_empty()
+            && address == self.data.server
+            && !self.data.model.is_empty()
+        {
+            card = card.child(self.label(self.health.label(&self.data)));
+        }
+        card
+    }
+
     pub fn models_page(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let gutter = if self.panel.mobile { 20. } else { 24. };
         let stacked = width
@@ -57,7 +122,7 @@ impl Desktop {
                 87.
             }
             <= 470.;
-        let mut providers = vec![(String::new(), "Local models".to_owned())];
+        let mut providers = vec![(String::new(), "Custom server".to_owned())];
         providers.extend(
             self.data
                 .connections
@@ -69,10 +134,7 @@ impl Desktop {
         if !providers.iter().any(|(id, _)| id == selected) {
             providers.push((selected.clone(), "Unavailable model connection".into()));
         }
-        providers.push((
-            "add-local-model".into(),
-            "Add local model connection…".into(),
-        ));
+        providers.push(("add-local-model".into(), "Add model server…".into()));
         let missing = !self.data.model.is_empty()
             && (self.model_online() || !self.data.models.is_empty())
             && !self.data.models.contains(&self.data.model);
@@ -159,6 +221,8 @@ impl Desktop {
             );
         let custom = self.get("saved_server").is_empty();
         let expanded = custom && self.yes("server_expanded");
+        let address = self.get("server").trim();
+        let plain = crate::local_api::plain_network(address);
         active = active
             .child(div().mt(px(6.)).mb(px(6.)).h(px(1.)).bg(self.line()))
             .child(
@@ -183,14 +247,17 @@ impl Desktop {
                                             })
                                             .h(px(29.))
                                             .child(
-                                                bold(if expanded {
-                                                    "▾  Model server"
-                                                } else {
-                                                    "▸  Model server"
+                                                bold(match (expanded, plain) {
+                                                    (true, true) => "▾  Model server (unencrypted)",
+                                                    (false, true) => {
+                                                        "▸  Model server (unencrypted)"
+                                                    }
+                                                    (true, false) => "▾  Model server",
+                                                    _ => "▸  Model server",
                                                 }),
                                             ),
                                         )
-                                        .when(expanded, |r| {
+                                        .when(expanded && !plain, |r| {
                                             r.child(space()).child(
                                                 self.link_button(
                                                     "API key",
@@ -210,15 +277,9 @@ impl Desktop {
                                         .gap(px(10.))
                                         .mt(px(6.))
                                         .child(
-                                            self.input(
-                                                "server",
-                                                "Local model server URL",
-                                                "",
-                                                44.,
-                                                cx,
-                                            )
-                                            .min_w_0()
-                                            .flex_1(),
+                                            self.input("server", "Model server URL", "", 44., cx)
+                                                .min_w_0()
+                                                .flex_1(),
                                         )
                                         .child(
                                             self.button("Connect", Connect, cx)
@@ -229,7 +290,7 @@ impl Desktop {
                                         ),
                                 )
                                 .when(
-                                    self.yes("server_key_expanded"),
+                                    !plain && self.yes("server_key_expanded"),
                                     |d| {
                                         d.child(
                                             row()
@@ -253,10 +314,10 @@ impl Desktop {
                             })
                             .when(!expanded, |d| {
                                 d.child(
-                                    self.label(if self.get("saved_server").is_empty() {
-                                        self.get("server").to_owned()
+                                    self.label(if plain && !custom {
+                                        format!("{address} (unencrypted)")
                                     } else {
-                                        "Local model API".to_owned()
+                                        address.to_owned()
                                     })
                                     .line_height(px(16.)),
                                 )
@@ -418,14 +479,14 @@ impl Desktop {
                 self.dropdown("parallel", "", &["1", "2", "3", "4"], cx),
             )));
         let mut bench = self.card().p(px(gutter)).child(
-            self.hit("Local server benchmark", Toggle("bench".into()), cx)
+            self.hit("Model server benchmark", Toggle("bench".into()), cx)
                 .h(px(45.5))
                 .text_size(px(17.))
                 .line_height(px(20.))
                 .child(bold(if self.yes("bench") {
-                    "▾  Local server benchmark"
+                    "▾  Model server benchmark"
                 } else {
-                    "▸  Local server benchmark"
+                    "▸  Model server benchmark"
                 })),
         );
         if self.yes("bench") {

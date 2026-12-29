@@ -4379,7 +4379,9 @@ impl Desktop {
             }
             View::Model => view = view.child(self.models_page(width, cx)),
             View::Contexts | View::Evals => view = view.child(self.agent_list(cx)),
-            View::Network => view = view.child(self.network(cx)),
+            View::Network => {
+                view = view.child(self.network_model_card(cx)).child(self.network(cx));
+            }
             View::Brand => {
                 view = view.child(
                     col()
@@ -4790,6 +4792,7 @@ impl Desktop {
                     "New project"
                 }
             }
+            Modal::Connection if !exists && self.get("connection_type") == "Model server" => "Add model server",
             Modal::Connection => saved_title.as_deref().unwrap_or("New project connection"),
             Modal::Page => {
                 if exists {
@@ -4806,7 +4809,7 @@ impl Desktop {
         let short_connection = connection
             && matches!(
                 self.get("connection_type"),
-                "Local model API" | "YouTube API"
+                "Model server" | "YouTube API"
             )
             && height >= 680.;
         let google = m == Modal::Tool && self.editing == "search";
@@ -5165,6 +5168,8 @@ impl Desktop {
                     }
                 }
                 Modal::Connection => {
+                    let adding_server = !exists && self.view == View::Model
+                        && self.get("connection_type") == "Model server";
                     if exists {
                         body = body.child(
                             col()
@@ -5184,7 +5189,7 @@ impl Desktop {
                                         .child("⌄"),
                                 ),
                         );
-                    } else {
+                    } else if !adding_server {
                         body = body.child(self.dropdown(
                             "connection_type",
                             "Type",
@@ -5194,7 +5199,7 @@ impl Desktop {
                                 "Repository",
                                 "YouTube API",
                                 "OpenAI API (disabled)",
-                                "Local model API",
+                                "Model server",
                                 "Cloudflare Pages",
                             ],
                             cx,
@@ -5202,11 +5207,19 @@ impl Desktop {
                     }
                     if matches!(self.get("connection_type"), "Execution" | "Repository") {
                         body = body.child(self.execution_form(width < 600., cx));
-                    } else if self.get("connection_type") == "Local model API" {
+                    } else if self.get("connection_type") == "Model server" {
+                        let plain = local_api::plain_network(self.get("local_endpoint").trim());
+                        let label = if plain { "Server URL (unencrypted)" } else { "Server URL" };
+                        let fields = if adding_server {
+                            col().gap(px(13.))
+                        } else {
+                            self.connection_fields("Model server")
+                        };
                         body = body.child(
-                            self.connection_fields("Local model API")
-                                .child(self.field("local_endpoint", "API URL", 44., cx))
-                                .child(self.field("password", "API key", 44., cx)),
+                            fields.child(self.field("local_endpoint", label, 44., cx))
+                                .when(!plain, |d| {
+                                    d.child(self.field("password", "API key", 44., cx))
+                                }),
                         );
                     } else if self.get("connection_type") == "YouTube API" {
                         body=body.child(self.connection_group("YouTube API")
@@ -7084,11 +7097,17 @@ impl Desktop {
                 self.go(View::Model);
                 self.dispatch(Choose("provider".into(), "add-local-model".into()), cx);
             }
+            "network-server" => {
+                self.go(View::Model);
+                self.dispatch(Choose("provider".into(), "add-local-model".into()), cx);
+                self.put("name", "Example server");
+                self.put("local_endpoint", "http://192.168.42.7:11434");
+            }
             "saved-server" => {
                 self.data.connections.push(Connection {
                     id: "one".into(),
-                    name: "Local server".into(),
-                    local: Some(local_api::Local::new("http://localhost:8888/v1").unwrap()),
+                    name: "Example server".into(),
+                    local: Some(local_api::Local::new("http://192.168.42.7:11434").unwrap()),
                     ..Default::default()
                 });
                 let server = self
@@ -7747,6 +7766,12 @@ impl Desktop {
                 self.data.network_enabled = true;
                 self.panel.network_error = "Connect to a private local network.".into();
                 self.go(View::Network);
+            }
+            "network-models" => {
+                self.go(View::Network);
+                let address = "http://192.168.42.7:11434";
+                self.put("server", address);
+                self.receive("", Event::NetworkModels(address.into(), Ok(vec!["demo".into()])));
             }
             "network" => self.go(View::Network),
             "architecture" => self.go(View::Architecture),

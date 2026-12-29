@@ -1167,9 +1167,9 @@ impl Desktop {
             .pt(px(if self.panel.mobile { 15. } else { 19. }))
             .min_h(px(if self.panel.mobile { 80. } else { 88. }))
             .child(
-                row().child(bold("Network access")).child(space()).child(
+                row().child(bold("Workspace sharing")).child(space()).child(
                     self.check("network", if on { "On" } else { "Off" }, on, cx)
-                        .aria_label("Network access")
+                        .aria_label("Workspace sharing")
                         .gap(px(12.)),
                 ),
             );

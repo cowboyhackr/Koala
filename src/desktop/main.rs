@@ -362,6 +362,7 @@ struct Desktop {
     jobs: HashMap<String, Pending>,
     health: model_health::Health,
     server_check: bool,
+    network_models: Option<(String, Result<Vec<String>>)>,
     // Never put client credentials in Store. Drop them with this desktop session.
     google_session: Option<zeroize::Zeroizing<[String; 2]>>,
     connection_status: HashMap<String, (String, String)>,
@@ -440,6 +441,7 @@ impl Desktop {
             jobs: HashMap::new(),
             health: Default::default(),
             server_check: false,
+            network_models: None,
             google_session: None,
             connection_status: HashMap::new(),
             history: ScrollHandle::new(),
@@ -791,6 +793,9 @@ impl Desktop {
         if k == "eval_model" && self.get(k).trim() != value.trim() {
             self.fill_rates(value.trim());
         }
+        if k == "local_endpoint" && self.get(k) != value && !self.get("password").is_empty() {
+            self.put("password", "");
+        }
         if k == "ext_host" && self.get(k) != value && self.mail_detail() {
             self.clear_passwords();
         }
@@ -812,6 +817,9 @@ impl Desktop {
             self.panel.connector_ticket = None;
             self.panel.connector_problem.clear();
             self.panel.connector_state.clear();
+        }
+        if k == "server" && self.get(k) != value {
+            self.network_models = None;
         }
         if matches!(k, "server" | "ctx" | "saved_server" | "key") && self.get(k) != value {
             self.cancel_model_test();
@@ -929,6 +937,7 @@ impl Desktop {
             .collect()
     }
     fn form_reset(&mut self) {
+        self.network_models = None;
         self.panel.inbox_request = None;
         self.remember_imap_draft();
         self.panel.connector_ticket = None;
@@ -1045,6 +1054,9 @@ impl Desktop {
                 } else if v == View::Page {
                     self.editor = Editor::default();
                 }
+            }
+            View::Network if local_api::network(&self.data.server) => {
+                self.put("server", self.data.server.clone());
             }
             View::Model => {
                 self.load_inference();
@@ -1348,7 +1360,7 @@ impl Desktop {
                         self.load_execution(exec);
                     }
                     if let Some(local) = c.local {
-                        self.put("connection_type", "Local model API");
+                        self.put("connection_type", "Model server");
                         self.put("local_endpoint", local.endpoint);
                     }
                     if c.youtube.is_some() {
@@ -1462,7 +1474,13 @@ impl Desktop {
         let from_chat_actions = (self.modal == Some(Modal::Chat) && !self.yes("from_chat_title"))
             .then(|| self.editing.clone());
         let key = self.editing.clone();
-        let name = self.get("name").trim().to_string();
+        let mut name = self.get("name").trim().to_string();
+        if self.modal == Some(Modal::Connection)
+            && self.get("connection_type") == "Model server"
+            && name.is_empty()
+        {
+            name = local_api::Local::new(self.get("local_endpoint").trim())?.endpoint;
+        }
         if self.modal.is_some()
             && self.modal != Some(Modal::Tool)
             && name.is_empty()
@@ -1612,7 +1630,7 @@ impl Desktop {
                         execution: Some(self.read_execution(&key)?),
                         ..Default::default()
                     }
-                } else if self.get("connection_type") == "Local model API" {
+                } else if self.get("connection_type") == "Model server" {
                     let mut local = local_api::Local::new(self.get("local_endpoint").trim())?;
                     let token = self.get("password").trim();
                     if token.is_empty() {
@@ -2340,6 +2358,13 @@ impl Desktop {
         let visible = key == self.data.current && self.activity_visible();
         if key.is_empty() {
             match e {
+                Event::NetworkModels(server, result) => {
+                    if self.view == View::Network
+                        && self.data.network_target(self.get("server")).as_ref() == Ok(&server)
+                    {
+                        self.network_models = Some((server, result));
+                    }
+                }
                 Event::Models(server, models) => {
                     self.cancel_model_test();
                     if !self.jobs.is_empty() {
@@ -3942,8 +3967,9 @@ impl Desktop {
                     for (key, value) in fields {
                         self.form.entry(key).or_insert(value);
                     }
-                    self.put("connection_type", "Local model API");
-                    self.put("name", "Unsloth");
+                    self.put("connection_type", "Model server");
+                    self.put("name", "");
+                    self.put("local_endpoint", "");
                     self.focus_field("local_endpoint");
                 }
                 "provider" => {
@@ -4054,6 +4080,20 @@ impl Desktop {
                 "device" => {
                     self.put(&k, v);
                     self.form.remove("page_options");
+                }
+                "network_model" if self.view == View::Network => {
+                    if self.server_check || !self.jobs.is_empty() {
+                        return Err("Wait for the current request to finish.".into());
+                    }
+                    let Some((server, Ok(models))) = &self.network_models else {
+                        return Err("Connect to the server again.".into());
+                    };
+                    self.data.use_network_model(server, models.clone(), v)?;
+                    self.cancel_model_test();
+                    let active = self.data.selected_server()?;
+                    self.health.connected(&active);
+                    self.network_models = Some((active, Ok(self.data.models.clone())));
+                    self.persist();
                 }
                 "model" => {
                     if self.server_check || !self.jobs.is_empty() {
@@ -4207,6 +4247,19 @@ impl Desktop {
                 }
             }
             TestConnection => return self.test_selected_model(cx),
+            Connect if self.view == View::Network => {
+                if self.server_check {
+                    return Ok(());
+                }
+                let server = self.data.network_target(self.get("server"))?;
+                self.network_models = None;
+                self.server_check = true;
+                self.worker(String::new(), cx, move |tx| {
+                    let result = engine::models(&server, None, false);
+                    tx.send_blocking(Event::NetworkModels(server, result))
+                        .map_err(|_| "Window closed.".into())
+                });
+            }
             Connect => {
                 if !self.jobs.is_empty() {
                     return Err("Wait for the current request to finish.".into());

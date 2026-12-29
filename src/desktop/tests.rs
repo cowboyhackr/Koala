@@ -176,7 +176,7 @@ fn static_workspace_reader_never_loads_active_content() {
     );
 }
 #[test]
-fn endpoint_is_loopback_only() {
+fn endpoint_rejects_untrusted_hosts_and_invalid_paths() {
     for s in [
         "http://example.org",
         "http://localhost:80?token",
@@ -3811,8 +3811,10 @@ fn provider_setup_keeps_model_drafts_and_does_not_change_the_active_server(
             app.put("temperature", "0.4");
             app.dispatch(Choose("provider".into(), "add-local-model".into()), cx);
             assert!(app.modal == Some(Modal::Connection));
-            assert_eq!(app.get("connection_type"), "Local model API");
+            assert_eq!(app.get("connection_type"), "Model server");
             assert_eq!(app.editor.key, "local_endpoint");
+            app.put("name", "Example");
+            app.put("local_endpoint", "http://localhost:8888/v1");
             app.dispatch(Save, cx);
             assert!(app.modal.is_none(), "{}", app.error);
             assert_eq!(app.get("system"), "draft");
@@ -7241,7 +7243,7 @@ fn popup_skips_disabled_choices_and_escape_keeps_the_form_open(cx: &mut TestAppC
     app.update_in(cx, |a, _, _| {
         assert_eq!(a.modal, Some(Modal::Connection));
         assert!(a.panel.dropdown.is_empty());
-        assert_eq!(a.get("connection_type"), "Local model API");
+        assert_eq!(a.get("connection_type"), "Model server");
         assert!(a.data.connections.is_empty());
     });
 }
@@ -10041,4 +10043,78 @@ fn stop_control_records_the_first_cause_and_does_not_restart(cx: &mut TestAppCon
         assert_eq!(crate::run_report::status(c, false), "Stopped");
         assert!(!c.checkpoint.running && !a.jobs.contains_key(&key));
     });
+}
+
+#[cfg(feature = "snapshots")]
+#[gpui::test]
+fn network_provider_save_preserves_the_active_model_until_discovery(cx: &mut TestAppContext) {
+    cx.add_window(Desktop::new).update(cx, |app, _, cx| {
+        app.go(crate::View::Model);
+        let active = app.data.selected_server().unwrap();
+        app.dispatch(Choose("provider".into(), "add-local-model".into()), cx);
+        app.put("password", "dummy");
+        app.put("local_endpoint", "http://192.168.42.7:11434");
+        assert!(app.get("password").is_empty());
+        app.dispatch(Save, cx);
+        assert!(app.modal.is_none(), "{}", app.error);
+        assert_eq!(app.data.selected_server().unwrap(), active);
+        let saved = app.data.connections[0].local.as_ref().unwrap().reference();
+        app.receive("", Event::Models(saved.clone(), vec!["demo".into()]));
+        assert_eq!(app.data.selected_server().unwrap(), saved);
+        assert_eq!(app.pull_server().unwrap(), saved);
+        assert_eq!(app.data.model, "demo");
+        assert!(!app.data.network_enabled);
+        app.data.new_chat(String::new(), String::new());
+        let request = app.data.request(app.data.chat().unwrap()).unwrap();
+        assert_eq!(request["model"], "demo");
+        assert!(request.get("enable_tools").is_none());
+        assert!(request["options"].is_object());
+    }).unwrap();
+}
+
+#[cfg(feature = "snapshots")]
+#[gpui::test]
+fn network_tab_waits_for_explicit_selection_and_ignores_stale_results(cx: &mut TestAppContext) {
+    cx.add_window(Desktop::new)
+        .update(cx, |app, _, cx| {
+            app.data.model = "original".into();
+            let original = app.data.server.clone();
+            app.go(crate::View::Network);
+            app.put("server", "https://example.org");
+            app.dispatch(Connect, cx);
+            assert!(!app.error.is_empty() && !app.server_check);
+            let url = "http://192.168.42.7:11434";
+            app.put("server", format!("{url}/"));
+            let target = app.data.network_target(app.get("server")).unwrap();
+            assert_eq!(target, url);
+            app.receive("", Event::NetworkModels(target.clone(), Err("offline".into())));
+            assert!(matches!(app.network_models, Some((_, Err(_)))));
+            let names = vec!["first".to_string(), "second".to_string()];
+            app.receive("", Event::NetworkModels(target.clone(), Ok(names.clone())));
+            app.put("server", "http://192.168.42.8:11434");
+            app.receive("", Event::NetworkModels(target.clone(), Ok(names.clone())));
+            assert!(app.network_models.is_none());
+            app.put("server", url);
+            app.receive("", Event::NetworkModels(target, Ok(names)));
+            app.dispatch(Choose("network_model".into(), "unknown".into()), cx);
+            assert!(app.data.connections.is_empty());
+            assert_eq!(app.data.server, original);
+            assert_eq!(app.data.model, "original");
+            app.dispatch(Choose("network_model".into(), "second".into()), cx);
+            assert!(app.error.is_empty(), "{}", app.error);
+            assert_eq!(app.data.server, url);
+            assert_eq!(app.data.model, "second");
+            assert_eq!(app.data.custom_server(), (original.as_str(), "original"));
+            app.dispatch(Choose("network_model".into(), "first".into()), cx);
+            assert_eq!(app.data.connections.len(), 1);
+            assert_eq!(app.data.model, "first");
+            assert!(app.share.is_none() && !app.data.network_enabled);
+            app.go(crate::View::Model);
+            assert_eq!(app.get("server"), url);
+            assert_eq!(app.get("saved_server"), app.data.connections[0].id);
+            app.go(crate::View::Network);
+            assert_eq!(app.get("server"), url);
+            assert!(app.network_models.is_none());
+        })
+        .unwrap();
 }

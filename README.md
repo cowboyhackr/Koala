@@ -59,6 +59,19 @@ Embedded WebKit, browser automation, native dictation, Apple Vision table recogn
 
 A fresh profile contains no agents, accounts or conversations. A model server is required for chats and agent decisions. Koala does not include a model.
 
+## Connect a model server on your network
+
+1. Open **Settings → Network**. Leave **Workspace sharing** off.
+2. Under **Remote model server**, enter the **Server URL**. Use the root URL for Ollama, such as `http://192.168.42.7:11434`. For an OpenAI-compatible server, use a URL ending in `/v1`.
+3. Click **Connect** or press Enter to get the model list.
+4. Select a model under **Available models**. This saves the server and makes the model active for chats and agents.
+
+To switch back, use **Settings → Model → Provider**. To name a server or enter an API key, choose **Add model server…** there.
+
+Koala accepts localhost, private IPv4 addresses and IPv6 unique local addresses. It does not scan your network. Connecting only requests the model list. If the request fails, your active model stays selected.
+
+HTTP sends requests and responses in clear text. Use a trusted network or HTTPS. Network API keys require HTTPS with a trusted certificate for the server IP. If the connection times out, check the server address, listening interface and firewall.
+
 ## Existing Backbone GPUI users on macOS
 
 Quit Backbone GPUI before opening Koala. On first use, choose **Import** to copy the encrypted workspace and keys. The two profiles do not sync. Use Koala for scheduled work after the switch. [Import and recovery guide](docs/migration.md)

@@ -30,6 +30,7 @@ pub enum Event {
     Assessing,
     HistorySegment(usize, usize),
     Models(String, Vec<String>),
+    NetworkModels(String, Result<Vec<String>>),
     Request(Value),
     ChatRequest(Value, Box<crate::chat_retry::Saved>),
     Chunk(String, String),
@@ -42,21 +43,7 @@ pub enum Event {
 }
 type Sender = async_channel::Sender<Event>;
 pub fn endpoint(server: &str, chat: bool) -> Result<(String, bool)> {
-    let (_, server) = crate::local_api::parts(server)?;
-    let mut u = Url::parse(server).map_err(|_| "Enter a local server URL.")?;
-    if u.scheme() != "http"
-        || !matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-        || u.password().is_some()
-        || !u.username().is_empty()
-        || u.query().is_some()
-        || u.fragment().is_some()
-        || !matches!(u.path(), "/" | "/v1" | "/v1/")
-    {
-        return Err("Use a loopback HTTP URL with an optional /v1 path.".into());
-    }
-    if u.host_str() == Some("localhost") {
-        u.set_host(Some("127.0.0.1")).map_err(|_| "Invalid host.")?;
-    }
+    let mut u = crate::local_api::base(server)?;
     let compat = u.path() != "/";
     u.set_path(match (compat, chat) {
         (true, true) => "/v1/chat/completions",
@@ -68,6 +55,13 @@ pub fn endpoint(server: &str, chat: bool) -> Result<(String, bool)> {
 }
 #[cfg(not(any(test, feature = "snapshots")))]
 fn secret(server: &str, update: Option<&str>) -> Result<Option<String>> {
+    if crate::local_api::plain_network(server) {
+        if update.is_some_and(|value| !value.is_empty()) {
+            return Err(crate::local_api::KEY_ERROR.into());
+        }
+        // Never load a credential for an unencrypted network connection.
+        return Ok(None);
+    }
     let (tag, _) = crate::local_api::parts(server)?;
     let mut account = endpoint(server, false)?.0;
     if !tag.is_empty() {
@@ -98,6 +92,12 @@ pub fn remove_key(server: &str) -> Result<()> {
 pub(crate) fn client(timeout: impl Into<Option<Duration>>) -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(timeout.into())
@@ -183,7 +183,7 @@ fn valid(name: &str) -> bool {
 pub fn models(server: &str, key: Option<String>, save: bool) -> Result<Vec<String>> {
     let list = list_models(server, key, save)?;
     if list.is_empty() {
-        return Err("No local models found.".into());
+        return Err("No models found.".into());
     }
     Ok(list)
 }
@@ -213,14 +213,17 @@ fn discover(server: &str, key: Option<&str>, stop: &Stop) -> Result<Vec<String>>
     let http = stop.client(Duration::from_secs(10))?;
     let mut req = http.get(url);
     if let Some(k) = key {
+        if crate::local_api::plain_network(server) {
+            return Err(crate::local_api::KEY_ERROR.into());
+        }
         if k.is_empty() || k.len() > 8192 || !k.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("Invalid model key.".into());
         }
         req = req.header("Authorization", format!("Bearer {k}"));
     }
-    let mut res = req
-        .call()
-        .map_err(|e| format!("Model connection failed. {e}"))?;
+    let mut res = req.call().map_err(|e| {
+        format!("Model connection failed. Check the server address and network access. {e}")
+    })?;
     check_status(&mut res, None)?;
     let data: Value = serde_json::from_str(
         &res.body_mut()
@@ -238,7 +241,7 @@ fn discover(server: &str, key: Option<&str>, stop: &Stop) -> Result<Vec<String>>
         .map(String::from)
         .collect();
     if !entries.is_empty() && list.is_empty() {
-        return Err("No supported local models found.".into());
+        return Err("No supported models found.".into());
     }
     Ok(list)
 }
@@ -995,7 +998,7 @@ impl Task {
         let (url, compat) = endpoint(&self.server, true)?;
         let key = secret(&self.server, None)?;
         if !self.body["model"].as_str().is_some_and(valid) {
-            return Err("Select a local model.".into());
+            return Err("Select a model.".into());
         }
         self.scope.grants.computer_model = self
             .scope
@@ -2666,7 +2669,7 @@ pub fn pull(
     }
     let list = discover(server, secret(server, None)?.as_deref(), stop)?;
     if list.is_empty() {
-        return Err("No local models found.".into());
+        return Err("No models found.".into());
     }
     Ok(list)
 }
@@ -2765,7 +2768,7 @@ pub fn benchmark(
  let start=Instant::now();
  let http=cancel.client(Duration::from_secs(45))?;
  let mut req=http.post(&url).header("Content-Type","application/json");
- if !tag.is_empty(){payload["enable_tools"]=json!(false);}
+ if compatible && !tag.is_empty(){payload["enable_tools"]=json!(false);}
  if endpoint(server,true)?.0==url && let Some(key)=secret(server,None)?{req=req.header("Authorization",format!("Bearer {key}"));}
  let mut stream=req.send(payload.to_string()).map_err(|e|format!("Benchmark failed. {e}"))?;
  check_status(&mut stream,None)?;
@@ -2885,7 +2888,7 @@ pub(crate) fn evaluation_body(
     let (_, compat) = endpoint(server, true)?;
     let mut body =
         json!({"model":model,"messages":[{"role":"user","content":prompt}],"stream":false});
-    if server.starts_with('@') {
+    if compat && server.starts_with('@') {
         body["enable_tools"] = json!(false);
     }
     if compat {

@@ -12,5 +12,7 @@
   <key>CFBundleIconFile</key><string>Preview</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Koala connects to model servers you select on your network. You can also enable workspace sharing.</string>
 </dict>
 </plist>

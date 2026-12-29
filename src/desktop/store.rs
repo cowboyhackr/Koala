@@ -634,11 +634,13 @@ impl Store {
             &self.model
         };
         let mut body = json!({"model":first,"stream":true,"messages":messages});
+        let compatible = self.server.trim_end_matches('/').ends_with("/v1");
         if !self.model_connection.is_empty() {
             self.selected_server()?;
-            body["enable_tools"] = json!(false);
+            if compatible {
+                body["enable_tools"] = json!(false);
+            }
         }
-        let compatible = self.server.trim_end_matches('/').ends_with("/v1");
         crate::model_defaults::configure(
             &mut body,
             compatible,

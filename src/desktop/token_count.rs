@@ -10,6 +10,7 @@ use std::{
 pub fn payload(server: &str, body: &Value, size: usize, length: usize) -> Option<Value> {
     if size <= length.saturating_mul(2)
         || size > 4_194_304
+        || local_api::network(server)
         || local_api::parts(server).ok()?.0.is_empty()
         || !engine::endpoint(server, true).ok()?.1
         || body["max_tokens"].as_u64()? == 0
@@ -111,7 +112,7 @@ pub fn measure(
     checkpoint: impl FnMut() -> Result<Duration>,
 ) -> Result<Option<Measurement>> {
     let (url, compat) = engine::endpoint(server, true)?;
-    if !compat || local_api::parts(server)?.0.is_empty() {
+    if !compat || local_api::network(server) || local_api::parts(server)?.0.is_empty() {
         return Ok(None);
     }
     let base = url
@@ -182,6 +183,8 @@ mod tests {
     fn no_provider_tools_sessions_unsaved_endpoints_or_unbounded_output() {
         let host = "http://127.0.0.1:8080/v1";
         let saved = local_api::Local::new(host).unwrap().reference();
+        let remote = local_api::Local::new("http://10.0.0.8:8080/v1").unwrap().reference();
+        assert!(payload(&remote, &body(), 12000, 4096).is_none());
         assert!(payload(host, &body(), 12000, 4096).is_none());
         assert!(payload(&saved, &body(), 1000, 4096).is_none());
         let request = payload(&saved, &body(), 12000, 4096).unwrap();

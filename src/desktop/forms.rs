@@ -233,7 +233,7 @@ impl Desktop {
     }
 
     pub(super) fn model_selector_disabled(&self, key: &str) -> bool {
-        matches!(key, "model" | "provider")
+        matches!(key, "model" | "provider" | "network_model")
             && (self.server_check
                 || !self.jobs.is_empty()
                 || key == "model" && self.data.models.is_empty())

@@ -12,7 +12,7 @@ Keep keys and backups private. Linux and macOS restrict key folders to mode 0700
 
 Ordinary chat copies, project files, downloaded documents, manual lookup shortcuts and exports can contain clear text. Keep them outside repositories and shared folders. Never put credentials in a prompt. The optional terminal runs with your account permissions.
 
-The selected model receives your request, the applicable project or agent context, and relevant tool results. A remote endpoint sends this information off your computer. Connections can communicate with external services. Research requests can send search terms to providers. Publishing, email delivery and network sharing can disclose selected content. Review permissions, recipients and the run inspector before enabling automation.
+The selected model receives your request, the applicable project or agent context, and relevant tool results. A network model receives this information on another computer, including for scheduled runs. HTTP does not encrypt traffic. Use HTTPS for sensitive work. Koala only sends network API keys over HTTPS. It does not follow model server redirects or use a system proxy for model traffic. Connections can communicate with external services. Research requests can send search terms to providers. Publishing, email delivery and network sharing can disclose selected content. Review permissions, recipients and the run inspector before enabling automation.
 
 New profiles start with network sharing off. Mail, YouTube and publishing credentials last for the session. Quitting clears those session credentials. The app does not need a GitHub account to run.
 
